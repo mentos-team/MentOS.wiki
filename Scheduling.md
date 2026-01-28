@@ -427,6 +427,262 @@ To add your own scheduler:
    make
    ```
 
+## Hands-On Exercises
+
+### Exercise 1: Observe Scheduling in Action
+
+**Goal:** See which processes are scheduled and their CPU time.
+
+**Program - programs/sched_observer.c:**
+
+```c
+#include <stdio.h>
+#include <unistd.h>
+#include <sys/wait.h>
+#include <time.h>
+
+int main() {
+    printf("=== Scheduling Observer ===\n");
+    printf("Running 3 processes with same priority\n\n");
+    
+    // Fork 3 child processes
+    for (int i = 0; i < 3; i++) {
+        pid_t pid = fork();
+        
+        if (pid == 0) {
+            // Child: busy loop with periodic print
+            printf("[Child %d, PID %d] Started\n", i, getpid());
+            
+            for (int j = 0; j < 5; j++) {
+                // Simulate work (tight loop)
+                volatile int sum = 0;
+                for (int k = 0; k < 100000; k++) {
+                    sum += k;
+                }
+                
+                printf("[Child %d, PID %d] Iteration %d\n", i, getpid(), j);
+            }
+            
+            printf("[Child %d, PID %d] Done\n", i, getpid());
+            exit(0);
+        } else if (pid < 0) {
+            printf("Fork failed!\n");
+            return 1;
+        }
+    }
+    
+    // Parent: wait for all children
+    printf("[Parent] Waiting for children...\n");
+    for (int i = 0; i < 3; i++) {
+        wait(NULL);
+    }
+    printf("[Parent] All children done\n");
+    
+    return 0;
+}
+```
+
+**Steps:**
+
+1. Build: `make sched_observer`
+2. Run: `/bin/sched_observer`
+3. **Observe:**
+   - Which child prints most often?
+   - How is CPU time distributed?
+   - Look for interleaved output (context switches)
+
+### Exercise 2: Measure Context Switches
+
+**Goal:** Count how many times your process is rescheduled.
+
+**Program - programs/context_count.c:**
+
+```c
+#include <stdio.h>
+#include <unistd.h>
+#include <signal.h>
+
+static volatile int switches = 0;
+static volatile int iterations = 0;
+
+void signal_handler(int sig) {
+    switches++;
+    // Signal indicates process was scheduled
+}
+
+int main() {
+    printf("=== Context Switch Counter ===\n");
+    printf("This process will count context switches\n");
+    printf("Use ps to see process switching\n\n");
+    
+    // Install signal handler
+    signal(SIGALRM, signal_handler);
+    
+    // Set alarm to fire every 100ms
+    alarm(1);
+    
+    // Do work
+    for (int i = 0; i < 1000000; i++) {
+        iterations++;
+        
+        // Simulate variable-length computation
+        for (volatile int j = 0; j < 100; j++);
+    }
+    
+    printf("Completed %d iterations\n", iterations);
+    printf("Estimated context switches: %d\n", switches);
+    
+    return 0;
+}
+```
+
+**Advanced:** Use `/bin/ps` to see process status during execution
+
+### Exercise 3: Priority-Based Scheduling Test
+
+**Goal:** Demonstrate how high-priority processes get more CPU time.
+
+**Program - programs/priority_test.c:**
+
+```c
+#include <stdio.h>
+#include <unistd.h>
+#include <sys/wait.h>
+
+int main() {
+    printf("=== Priority Scheduling Test ===\n");
+    printf("If your kernel has priority scheduling,\n");
+    printf("high-priority processes should run more.\n\n");
+    
+    // Create processes with different priorities
+    for (int priority = 0; priority < 3; priority++) {
+        pid_t pid = fork();
+        
+        if (pid == 0) {
+            // Child process
+            // Try to set priority (if nice() is implemented)
+            if (priority > 0) {
+                nice(priority * 5);  // Lower priority
+            }
+            
+            printf("[PID %d, Priority %d] Starting work\n", 
+                   getpid(), priority);
+            
+            // Do work
+            volatile long sum = 0;
+            for (int i = 0; i < 10000000; i++) {
+                sum += i;
+            }
+            
+            printf("[PID %d, Priority %d] Finished\n", 
+                   getpid(), priority);
+            exit(0);
+        }
+    }
+    
+    // Parent waits
+    for (int i = 0; i < 3; i++) {
+        wait(NULL);
+    }
+    
+    printf("Test complete\n");
+    return 0;
+}
+```
+
+**Observation:**
+
+- If priority scheduling works, process 0 (highest priority) finishes first
+- Processes 1 and 2 may take much longer
+
+### Exercise 4: Switch Scheduler Algorithm
+
+**Goal:** Test different scheduling algorithms.
+
+**Steps:**
+
+1. Build with Round-Robin:
+
+   ```bash
+   cd build
+   cmake .. -DSCHEDULER_TYPE=SCHEDULER_RR
+   make
+   make qemu
+   ```
+
+2. Run `/bin/sched_observer`, observe timing
+
+3. Rebuild with Priority scheduler:
+
+   ```bash
+   cmake .. -DSCHEDULER_TYPE=SCHEDULER_PRIORITY
+   make
+   make qemu
+   ```
+
+4. Run same test, compare behavior
+
+**Analysis:**
+
+- RR: More balanced CPU distribution
+- Priority: High-priority processes get more CPU
+
+### Exercise 5: Understand Preemption
+
+**Goal:** See how preemption works in real-time.
+
+**Program - programs/preemption_demo.c:**
+
+```c
+#include <stdio.h>
+#include <unistd.h>
+#include <sys/wait.h>
+#include <signal.h>
+
+static volatile int preempted = 0;
+
+void preempt_handler(int sig) {
+    preempted++;
+    printf("  [Preempted! Count: %d]\n", preempted);
+}
+
+int main() {
+    printf("=== Preemption Demo ===\n");
+    printf("This shows how kernel preempts long-running processes\n\n");
+    
+    // Install signal to catch preemption
+    signal(SIGALRM, preempt_handler);
+    alarm(1);  // Signal every second
+    
+    printf("[PID %d] Starting long computation...\n", getpid());
+    printf("Watch how I'm interrupted!\n\n");
+    
+    // Very long loop with prints
+    for (int i = 0; i < 50; i++) {
+        printf("Iteration %d\n", i);
+        
+        // Simulate work
+        for (volatile int j = 0; j < 50000000; j++);
+        
+        sleep(0);  // Yield to other processes
+    }
+    
+    printf("\nDone! Was preempted %d times\n", preempted);
+    return 0;
+}
+```
+
+### Challenge: Implement Fair Queuing
+
+**Advanced Goal:** Understand how the scheduler maintains fairness
+
+**Research:**
+
+1. Read `kernel/src/process/scheduler.c` to understand current algorithm
+2. Look at process queue management
+3. Challenge: Modify scheduler to prioritize I/O-bound processes
+4. Test with programs that mix computation and I/O
+
 ## Further Reading
 
 - [Linux Scheduler Documentation](https://www.kernel.org/doc/html/latest/scheduler/index.html)

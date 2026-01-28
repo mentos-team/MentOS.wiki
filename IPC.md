@@ -1018,6 +1018,365 @@ int main() {
 }
 ```
 
+## Hands-On Exercises
+
+### Exercise 1: Producer-Consumer with Semaphores
+
+**Goal:** Use semaphores to synchronize a producer and consumer process.
+
+**Program - programs/semaphore_test.c:**
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+#include <sys/ipc.h>
+#include <sys/sem.h>
+#include <sys/wait.h>
+
+union semun {
+    int val;
+    struct semid_ds *buf;
+    ushort *array;
+};
+
+int main() {
+    printf("=== Semaphore Producer-Consumer ===\n\n");
+    
+    // Create semaphore set: sem[0] = buffer empty, sem[1] = buffer full
+    int semid = semget(IPC_PRIVATE, 2, IPC_CREAT | 0666);
+    
+    union semun arg;
+    
+    // Initialize: buffer empty (sem[0] = 1), not full (sem[1] = 0)
+    arg.val = 1;
+    semctl(semid, 0, SETVAL, arg);
+    arg.val = 0;
+    semctl(semid, 1, SETVAL, arg);
+    
+    pid_t pid = fork();
+    
+    if (pid == 0) {
+        // Producer: produce 5 items
+        for (int i = 1; i <= 5; i++) {
+            // Wait for buffer to be empty
+            struct sembuf ops = {0, -1, 0};
+            semop(semid, &ops, 1);
+            
+            printf("Producer: Produced item %d\n", i);
+            
+            // Signal buffer is full
+            ops.sem_num = 1;
+            ops.sem_op = 1;
+            semop(semid, &ops, 1);
+            
+            sleep(1);
+        }
+    } else if (pid > 0) {
+        // Consumer: consume 5 items
+        for (int i = 1; i <= 5; i++) {
+            // Wait for buffer to be full
+            struct sembuf ops = {1, -1, 0};
+            semop(semid, &ops, 1);
+            
+            printf("Consumer: Consumed item %d\n", i);
+            
+            // Signal buffer is empty
+            ops.sem_num = 0;
+            ops.sem_op = 1;
+            semop(semid, &ops, 1);
+            
+            sleep(1);
+        }
+        
+        wait(NULL);
+        semctl(semid, 0, IPC_RMID, 0);
+    }
+    
+    return 0;
+}
+```
+
+**Build and Run:**
+
+```bash
+# Add to programs/CMakeLists.txt
+# Run in MentOS
+/bin/semaphore_test
+```
+
+**Observe:** Semaphores ensure producer waits for consumer and vice versa!
+
+### Exercise 2: Shared Memory Data Structure
+
+**Goal:** Use shared memory to efficiently share large data between processes.
+
+**Program - programs/shm_array.c:**
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+#include <string.h>
+#include <sys/ipc.h>
+#include <sys/shm.h>
+#include <sys/wait.h>
+
+#define ARRAY_SIZE 100
+
+int main() {
+    printf("=== Shared Memory Array ===\n\n");
+    
+    // Create shared memory for array
+    int shmid = shmget(IPC_PRIVATE, ARRAY_SIZE * sizeof(int), 
+                       IPC_CREAT | 0666);
+    
+    // Attach to process
+    int *shared_array = (int *) shmat(shmid, NULL, 0);
+    
+    pid_t pid = fork();
+    
+    if (pid == 0) {
+        // Child: fill array
+        printf("Child: Filling shared array...\n");
+        for (int i = 0; i < ARRAY_SIZE; i++) {
+            shared_array[i] = i * 10;
+        }
+        printf("Child: Filled %d elements\n", ARRAY_SIZE);
+        
+        sleep(2);  // Let parent read
+        
+        // Detach
+        shmdt((void *) shared_array);
+    } else if (pid > 0) {
+        // Parent: read array
+        sleep(1);  // Wait for child to fill
+        
+        printf("Parent: Reading shared array...\n");
+        printf("First 10 elements: ");
+        for (int i = 0; i < 10; i++) {
+            printf("%d ", shared_array[i]);
+        }
+        printf("\n");
+        
+        printf("Last 10 elements: ");
+        for (int i = ARRAY_SIZE - 10; i < ARRAY_SIZE; i++) {
+            printf("%d ", shared_array[i]);
+        }
+        printf("\n");
+        
+        wait(NULL);
+        
+        // Detach and remove
+        shmdt((void *) shared_array);
+        shmctl(shmid, IPC_RMID, NULL);
+    }
+    
+    return 0;
+}
+```
+
+**Key Points:**
+
+- Shared memory is **very fast** (direct memory access)
+- But requires careful synchronization
+- Combine with semaphores for safety!
+
+### Exercise 3: Message Queue Job Distribution
+
+**Goal:** Use message queues to distribute work to multiple workers.
+
+**Program - programs/job_queue.c:**
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+#include <string.h>
+#include <sys/ipc.h>
+#include <sys/msg.h>
+#include <sys/wait.h>
+
+#define MAX_TEXT 256
+
+struct msg_buffer {
+    long mtype;
+    char mtext[MAX_TEXT];
+} msg;
+
+int main() {
+    printf("=== Message Queue Job Distribution ===\n\n");
+    
+    // Create message queue
+    int msqid = msgget(IPC_PRIVATE, IPC_CREAT | 0666);
+    
+    // Fork 3 worker processes
+    for (int w = 0; w < 3; w++) {
+        if (fork() == 0) {
+            // Worker: receive and process jobs
+            printf("Worker %d (PID %d): Ready\n", w, getpid());
+            
+            for (int j = 0; j < 2; j++) {
+                // Receive job (any type)
+                msgrcv(msqid, &msg, MAX_TEXT, 0, 0);
+                printf("Worker %d: Processing job: %s\n", w, msg.mtext);
+                sleep(1);  // Simulate work
+            }
+            
+            exit(0);
+        }
+    }
+    
+    // Parent: send jobs
+    sleep(1);  // Let workers initialize
+    
+    printf("Parent: Sending 6 jobs...\n");
+    for (int j = 1; j <= 6; j++) {
+        msg.mtype = 1;
+        snprintf(msg.mtext, MAX_TEXT, "Job #%d", j);
+        msgsnd(msqid, &msg, strlen(msg.mtext) + 1, 0);
+        printf("Parent: Sent job %d\n", j);
+        sleep(1);
+    }
+    
+    // Wait for workers
+    for (int w = 0; w < 3; w++) {
+        wait(NULL);
+    }
+    
+    // Clean up
+    msgctl(msqid, IPC_RMID, NULL);
+    printf("Done!\n");
+    
+    return 0;
+}
+```
+
+**Observe:**
+
+- Jobs are distributed fairly among workers
+- Use message types to route different types of messages
+- Scalable: add more workers without changing queue code
+
+### Exercise 4: Inspect IPC Resources
+
+**Goal:** See what IPC resources are created and managed.
+
+**Steps:**
+
+1. Create any of the above programs running in background:
+
+   ```bash
+   /bin/semaphore_test &
+   ```
+
+2. In another terminal, check resources:
+
+   ```bash
+   /bin/ipcs          # List all IPC
+   /bin/ipcs -s       # Show semaphores
+   /bin/ipcs -q       # Show message queues
+   /bin/ipcs -m       # Show shared memory
+   ```
+
+3. Remove specific resource:
+
+   ```bash
+   /bin/ipcrm -s <SEMID>
+   /bin/ipcrm -q <MSQID>
+   /bin/ipcrm -m <SHMID>
+   ```
+
+### Exercise 5: Build a Thread-Safe Counter
+
+**Goal:** Use IPC primitives to build a thread-safe shared counter.
+
+**Program - programs/counter.c:**
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+#include <sys/ipc.h>
+#include <sys/sem.h>
+#include <sys/shm.h>
+#include <sys/wait.h>
+
+union semun {
+    int val;
+    struct semid_ds *buf;
+    ushort *array;
+};
+
+int main() {
+    printf("=== Thread-Safe Counter ===\n\n");
+    
+    // Shared memory: counter
+    int shmid = shmget(IPC_PRIVATE, sizeof(int), IPC_CREAT | 0666);
+    int *counter = (int *) shmat(shmid, NULL, 0);
+    *counter = 0;
+    
+    // Semaphore: mutex for counter
+    int semid = semget(IPC_PRIVATE, 1, IPC_CREAT | 0666);
+    union semun arg;
+    arg.val = 1;
+    semctl(semid, 0, SETVAL, arg);
+    
+    printf("Initial counter: %d\n", *counter);
+    
+    // Fork 5 processes to increment counter
+    for (int p = 0; p < 5; p++) {
+        if (fork() == 0) {
+            for (int i = 0; i < 10; i++) {
+                // Lock
+                struct sembuf ops = {0, -1, 0};
+                semop(semid, &ops, 1);
+                
+                // Increment
+                (*counter)++;
+                
+                // Unlock
+                ops.sem_op = 1;
+                semop(semid, &ops, 1);
+            }
+            exit(0);
+        }
+    }
+    
+    // Wait for all processes
+    for (int p = 0; p < 5; p++) {
+        wait(NULL);
+    }
+    
+    printf("Final counter: %d (expected: 50)\n", *counter);
+    
+    // Cleanup
+    shmdt((void *) counter);
+    shmctl(shmid, IPC_RMID, NULL);
+    semctl(semid, 0, IPC_RMID, 0);
+    
+    return 0;
+}
+```
+
+**Challenge:** Without semaphores, counter would have race conditions. With semaphores, it's correct!
+
+### Challenge: Implement a Message Broker
+
+**Advanced Goal:** Build a publish-subscribe system
+
+**Requirements:**
+
+1. Multiple publishers send messages
+2. Multiple subscribers receive messages by type
+3. Broker distributes messages efficiently
+
+**Hints:**
+
+- Use message types for topics
+- Track subscriptions
+- May need multiple queues or type filtering
+
 ## IPC Utilities
 
 MentOS provides userspace utilities for managing IPC:

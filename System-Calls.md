@@ -875,6 +875,176 @@ MentOS implements 60+ POSIX syscalls. Here's a categorized reference.
 | `ESPIPE` | 29 | Illegal seek | Cannot seek on pipe/socket |
 | `ENOSYS` | 38 | Function not implemented | Syscall not supported |
 
+## Hands-On Exercises
+
+### Exercise 1: Write a Raw Syscall Program
+
+**Goal:** Call read/write without using libc wrapper functions.
+
+**Steps:**
+
+1. Create `programs/raw_syscall.c`:
+
+```c
+// Minimal program that writes without libc
+#include <sys/syscall.h>
+
+void _start(void) {
+    // Write "Hello\n" to stdout (fd=1)
+    const char *msg = "Hello from raw syscall!\n";
+    int len = 24;
+    
+    // Manually call sys_write (syscall 4)
+    // eax=4, ebx=1 (fd), ecx=msg, edx=len
+    long ret;
+    asm volatile(
+        "int $0x80"
+        : "=a"(ret)
+        : "a"(4), "b"(1), "c"(msg), "d"(len)
+    );
+    
+    // Exit via syscall 1
+    asm volatile(
+        "int $0x80"
+        : /* no output */
+        : "a"(1), "b"(0)
+    );
+    
+    while(1);  // Unreachable, but required
+}
+```
+
+1. Compile with `-nostdlib` and `-nostartfiles`
+2. Run in MentOS and verify output
+3. **Bonus:** Try reading from stdin (fd=0) using syscall 3
+
+### Exercise 2: Implement a Simple Fork/Wait Program
+
+**Goal:** Create a child process, monitor its execution, and reap it.
+
+**Program:**
+
+```c
+#include <unistd.h>
+#include <stdio.h>
+#include <sys/wait.h>
+
+int main() {
+    pid_t pid = fork();
+    
+    if (pid == 0) {
+        // Child process
+        printf("[Child] I am child PID %d\n", getpid());
+        sleep(2);
+        printf("[Child] Exiting\n");
+        exit(0);
+    } else if (pid > 0) {
+        // Parent process
+        printf("[Parent] Created child PID %d\n", pid);
+        int status;
+        pid_t waited = wait(&status);
+        printf("[Parent] Child %d exited with status %d\n", waited, status);
+    } else {
+        printf("Fork failed!\n");
+    }
+    
+    return 0;
+}
+```
+
+**Test:**
+
+1. Compile and add to MentOS
+2. Run it - observe parent/child messages
+3. Try `strace fork_demo` to see syscalls (if implemented)
+4. **Bonus:** Implement `waitpid()` with PID polling
+
+### Exercise 3: Create a Semaphore and IPC Test
+
+**Goal:** Use semaphore syscalls to synchronize processes.
+
+**Implementation:**
+
+```c
+#include <sys/sem.h>
+#include <sys/ipc.h>
+#include <unistd.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+int main() {
+    // Create semaphore set with key 12345
+    int semid = semget(12345, 1, IPC_CREAT | 0666);
+    if (semid < 0) {
+        perror("semget");
+        exit(1);
+    }
+    
+    printf("Created semaphore set: %d\n", semid);
+    
+    // Initialize semaphore to 1
+    union semun {
+        int val;
+        struct semid_ds *buf;
+        ushort *array;
+    } arg;
+    arg.val = 1;
+    semctl(semid, 0, SETVAL, arg);
+    
+    // Try semaphore operations (wait, signal)
+    struct sembuf ops[1];
+    ops[0].sem_num = 0;
+    ops[0].sem_op = -1;   // Wait (decrement)
+    ops[0].sem_flg = 0;
+    
+    printf("Waiting on semaphore...\n");
+    semop(semid, ops, 1);
+    printf("Got semaphore!\n");
+    
+    // Signal (increment)
+    ops[0].sem_op = 1;
+    semop(semid, ops, 1);
+    printf("Released semaphore\n");
+    
+    return 0;
+}
+```
+
+**Test:**
+
+1. Compile and run
+2. Try in two terminals to see synchronization
+3. **Bonus:** Implement producer/consumer with semaphores
+
+### Exercise 4: Trace Syscalls Your Program Makes
+
+**Goal:** See all syscalls a program makes.
+
+**Approach:**
+
+Use MentOS syscall debugging (if available):
+
+```bash
+# Enable syscall tracing
+make qemu-gdb
+
+# In GDB:
+(gdb) b sys_read
+(gdb) b sys_write
+(gdb) c
+
+# Run your program, hit breakpoints
+```
+
+Or write to kernel log:
+
+```c
+// In kernel code
+printk("syscall fork called\n");
+```
+
+**Advanced:** Implement a user-space syscall tracer that logs all calls!
+
 ## Further Reading
 
 - [Kernel](Kernel.md) - Kernel architecture and components

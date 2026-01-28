@@ -401,6 +401,340 @@ mkdir("/home/user/newfolder", 0755);
 3. Add entry in parent directory
 4. Write to disk
 
+## Hands-On Exercises
+
+### Exercise 1: Explore the File System
+
+**Goal:** Understand the MentOS filesystem structure.
+
+**Steps:**
+
+1. Boot MentOS:
+
+   ```bash
+   make qemu
+   ```
+
+2. Explore directories:
+
+   ```bash
+   /bin/ls /              # Root directory
+   /bin/ls /bin           # Binaries
+   /bin/ls /tmp           # Temp files
+   /bin/ls -l /           # Long listing with metadata
+   ```
+
+3. Check file properties:
+
+   ```bash
+   /bin/stat /bin/ls      # File metadata
+   /bin/stat /            # Directory info
+   ```
+
+4. What do you notice?
+   - File sizes
+   - Timestamps
+   - Permissions (755, 644, etc.)
+   - Hard link counts
+
+### Exercise 2: Create and Manipulate Files
+
+**Goal:** Write a program that creates, reads, and modifies files.
+
+**Program - programs/file_demo.c:**
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <string.h>
+
+int main() {
+    printf("=== File Operations Demo ===\n\n");
+    
+    // 1. CREATE and WRITE
+    printf("1. Creating file...\n");
+    int fd = open("/tmp/test.txt", O_CREAT | O_WRONLY, 0644);
+    if (fd < 0) {
+        perror("open");
+        return 1;
+    }
+    
+    const char *text = "Hello from MentOS!\n";
+    write(fd, text, strlen(text));
+    close(fd);
+    printf("   File created: /tmp/test.txt\n");
+    
+    // 2. READ
+    printf("\n2. Reading file...\n");
+    fd = open("/tmp/test.txt", O_RDONLY);
+    char buffer[100];
+    int n = read(fd, buffer, 100);
+    printf("   Read %d bytes: %s", n, buffer);
+    close(fd);
+    
+    // 3. APPEND
+    printf("\n3. Appending to file...\n");
+    fd = open("/tmp/test.txt", O_APPEND | O_WRONLY);
+    const char *more = "This line was appended!\n";
+    write(fd, more, strlen(more));
+    close(fd);
+    
+    // 4. READ AGAIN
+    printf("\n4. Reading file again...\n");
+    fd = open("/tmp/test.txt", O_RDONLY);
+    n = read(fd, buffer, 100);
+    printf("   Full file content:\n%s", buffer);
+    close(fd);
+    
+    // 5. COPY
+    printf("\n5. Copying file...\n");
+    fd = open("/tmp/test.txt", O_RDONLY);
+    int fd2 = open("/tmp/test_copy.txt", O_CREAT | O_WRONLY, 0644);
+    
+    while ((n = read(fd, buffer, 50)) > 0) {
+        write(fd2, buffer, n);
+    }
+    close(fd);
+    close(fd2);
+    printf("   File copied to /tmp/test_copy.txt\n");
+    
+    return 0;
+}
+```
+
+**Build and Run:**
+
+```bash
+# Add to programs/CMakeLists.txt
+# In MentOS:
+/bin/file_demo
+/bin/ls -l /tmp/test*   # Verify files created
+/bin/cat /tmp/test_copy.txt
+```
+
+### Exercise 3: Work with Directories
+
+**Goal:** Create directories and list their contents.
+
+**Program - programs/dir_ops.c:**
+
+```c
+#include <stdio.h>
+#include <unistd.h>
+#include <stdlib.h>
+#include <sys/stat.h>
+
+int main() {
+    printf("=== Directory Operations ===\n\n");
+    
+    // 1. CREATE DIRECTORY
+    printf("1. Creating directory /tmp/mydir...\n");
+    mkdir("/tmp/mydir", 0755);
+    
+    // 2. CREATE FILES IN IT
+    printf("2. Creating files in directory...\n");
+    char path[100];
+    for (int i = 1; i <= 5; i++) {
+        snprintf(path, 100, "/tmp/mydir/file%d.txt", i);
+        int fd = open(path, O_CREAT | O_WRONLY, 0644);
+        write(fd, "content", 7);
+        close(fd);
+        printf("   Created %s\n", path);
+    }
+    
+    // 3. LIST FILES
+    printf("\n3. Directory contents:\n");
+    system("/bin/ls -l /tmp/mydir");
+    
+    // 4. CREATE SUBDIRECTORY
+    printf("\n4. Creating subdirectory...\n");
+    mkdir("/tmp/mydir/subdir", 0755);
+    printf("   Created /tmp/mydir/subdir\n");
+    
+    // 5. FULL TREE
+    printf("\n5. Full tree structure:\n");
+    system("/bin/ls -lR /tmp/mydir");
+    
+    return 0;
+}
+```
+
+**Test:**
+
+```bash
+/bin/dir_ops
+/bin/ls -lR /tmp/mydir
+```
+
+### Exercise 4: Understand Inodes and Hard Links
+
+**Goal:** Learn about inodes and how hard links work.
+
+**Program - programs/hardlink_demo.c:**
+
+```c
+#include <stdio.h>
+#include <unistd.h>
+#include <sys/stat.h>
+#include <fcntl.h>
+
+int main() {
+    printf("=== Hard Links and Inodes ===\n\n");
+    
+    // 1. CREATE FILE
+    printf("1. Creating original file...\n");
+    int fd = open("/tmp/original.txt", O_CREAT | O_WRONLY, 0644);
+    write(fd, "Original data", 13);
+    close(fd);
+    
+    // Check inode
+    struct stat sb;
+    stat("/tmp/original.txt", &sb);
+    printf("   Inode: %lu\n", (unsigned long)sb.st_ino);
+    printf("   Link count: %lu\n", (unsigned long)sb.st_nlink);
+    printf("   Size: %lu bytes\n", (unsigned long)sb.st_size);
+    
+    // 2. CREATE HARD LINK
+    printf("\n2. Creating hard link...\n");
+    link("/tmp/original.txt", "/tmp/hardlink.txt");
+    
+    stat("/tmp/original.txt", &sb);
+    printf("   Original link count: %lu\n", (unsigned long)sb.st_nlink);
+    
+    stat("/tmp/hardlink.txt", &sb);
+    printf("   Hard link inode: %lu\n", (unsigned long)sb.st_ino);
+    printf("   Hard link count: %lu\n", (unsigned long)sb.st_nlink);
+    
+    // 3. MODIFY THROUGH LINK
+    printf("\n3. Modifying through hard link...\n");
+    fd = open("/tmp/hardlink.txt", O_APPEND | O_WRONLY);
+    write(fd, " - Modified!", 11);
+    close(fd);
+    
+    // 4. READ ORIGINAL
+    printf("\n4. Reading original file:\n");
+    char buf[100];
+    fd = open("/tmp/original.txt", O_RDONLY);
+    int n = read(fd, buf, 100);
+    printf("   %.*s\n", n, buf);
+    close(fd);
+    
+    // 5. DELETE LINK
+    printf("\n5. Deleting hard link...\n");
+    unlink("/tmp/hardlink.txt");
+    
+    stat("/tmp/original.txt", &sb);
+    printf("   Final link count: %lu\n", (unsigned long)sb.st_nlink);
+    printf("   (Note: inode still exists until all links deleted)\n");
+    
+    return 0;
+}
+```
+
+**Test and Observe:**
+
+```bash
+/bin/hardlink_demo
+# Note: Both files share same inode!
+# Modifying one affects the other
+# File only deleted when ALL hard links removed
+```
+
+### Exercise 5: Low-Level File Access
+
+**Goal:** Use system calls to interact with the filesystem directly.
+
+**Program - programs/rawio.c:**
+
+```c
+#include <stdio.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <string.h>
+
+int main() {
+    printf("=== Low-Level File I/O ===\n\n");
+    
+    // 1. OPEN
+    printf("1. Opening file with O_RDWR...\n");
+    int fd = open("/tmp/rawtest.txt", O_CREAT | O_RDWR, 0644);
+    printf("   File descriptor: %d\n", fd);
+    
+    // 2. WRITE at specific positions
+    printf("\n2. Writing at different positions...\n");
+    
+    lseek(fd, 0, SEEK_SET);
+    write(fd, "START", 5);
+    printf("   Wrote 'START' at offset 0\n");
+    
+    lseek(fd, 10, SEEK_SET);
+    write(fd, "MIDDLE", 6);
+    printf("   Wrote 'MIDDLE' at offset 10\n");
+    
+    lseek(fd, 20, SEEK_SET);
+    write(fd, "END", 3);
+    printf("   Wrote 'END' at offset 20\n");
+    
+    // 3. SEEK and READ
+    printf("\n3. Seeking and reading...\n");
+    lseek(fd, 0, SEEK_SET);
+    
+    char buf[100];
+    int n = read(fd, buf, 100);
+    
+    printf("   File content (%d bytes):\n", n);
+    for (int i = 0; i < n; i++) {
+        if (buf[i] == '\0') {
+            printf("[NULL]");
+        } else {
+            printf("%c", buf[i]);
+        }
+    }
+    printf("\n");
+    
+    // 4. TRUNCATE
+    printf("\n4. Truncating file to 15 bytes...\n");
+    ftruncate(fd, 15);
+    
+    lseek(fd, 0, SEEK_SET);
+    n = read(fd, buf, 100);
+    printf("   After truncate: %d bytes\n", n);
+    
+    close(fd);
+    return 0;
+}
+```
+
+**Explore:**
+
+- `lseek()` for seeking to positions
+- `read()`/`write()` at different offsets
+- `ftruncate()` to change file size
+- File descriptors and offsets
+
+### Exercise 6: Traverse EXT2 Filesystem
+
+**Advanced Goal:** Understand EXT2 structure on disk.
+
+**Steps:**
+
+1. Examine EXT2 superblock and group descriptors
+2. Look at `kernel/src/fs/ext2.c` implementation
+3. Write program to:
+   - Read superblock
+   - Enumerate block groups
+   - Count free inodes and blocks
+   - Navigate inode bitmap
+
+**Hints:**
+
+- Superblock at block 1
+- Group descriptors follow superblock
+- Each group has inode bitmap and block bitmap
+- Use direct disk I/O through `/dev/hda` (careful!)
+
 ## Key Files to Explore
 
 - `kernel/src/fs/vfs.c` - VFS core operations

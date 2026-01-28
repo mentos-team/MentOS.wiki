@@ -1115,6 +1115,336 @@ if (pid == 0) {
 }
 ```
 
+## Hands-On Exercises
+
+### Exercise 1: Write Your First MentOS Program
+
+**Goal:** Create a simple program and run it on MentOS.
+
+**Program - programs/hello_os.c:**
+
+```c
+#include <stdio.h>
+#include <unistd.h>
+
+int main(int argc, char *argv[], char *envp[]) {
+    printf("Hello from MentOS!\n");
+    printf("My PID: %d\n", getpid());
+    printf("I have %d arguments\n", argc);
+    
+    for (int i = 0; i < argc; i++) {
+        printf("  arg[%d]: %s\n", i, argv[i]);
+    }
+    
+    return 0;
+}
+```
+
+**Build and Test:**
+
+1. Add to `programs/CMakeLists.txt`:
+
+```cmake
+add_executable(hello_os hello_os.c)
+target_link_libraries(hello_os PUBLIC c)
+install(TARGETS hello_os DESTINATION ${MENTOS_ROOT_PATH}/bin)
+```
+
+1. Rebuild:
+
+```bash
+cd build
+make
+make qemu
+```
+
+1. In MentOS shell:
+
+```bash
+# Run with no arguments
+/bin/hello_os
+
+# Run with arguments
+/bin/hello_os arg1 arg2 arg3
+```
+
+**Expected output:**
+
+```
+Hello from MentOS!
+My PID: 42
+I have 4 arguments
+  arg[0]: /bin/hello_os
+  arg[1]: arg1
+  arg[2]: arg2
+  arg[3]: arg3
+```
+
+### Exercise 2: Implement a Simple Calculator
+
+**Goal:** Parse command-line arguments and perform operations.
+
+**Program - programs/calc.c:**
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+int main(int argc, char *argv[]) {
+    if (argc != 4) {
+        printf("Usage: calc <number> <operator> <number>\n");
+        printf("Operators: +, -, *, /\n");
+        return 1;
+    }
+    
+    int a = atoi(argv[1]);
+    char op = argv[2][0];
+    int b = atoi(argv[3]);
+    
+    int result = 0;
+    char success = 1;
+    
+    switch (op) {
+        case '+': result = a + b; break;
+        case '-': result = a - b; break;
+        case '*': result = a * b; break;
+        case '/':
+            if (b == 0) {
+                printf("Error: Division by zero\n");
+                success = 0;
+            } else {
+                result = a / b;
+            }
+            break;
+        default:
+            printf("Unknown operator: %c\n", op);
+            success = 0;
+    }
+    
+    if (success) {
+        printf("%d %c %d = %d\n", a, op, b, result);
+    }
+    
+    return success ? 0 : 1;
+}
+```
+
+**Test:**
+
+```bash
+/bin/calc 10 + 5        # Output: 10 + 5 = 15
+/bin/calc 20 - 3        # Output: 20 - 3 = 17
+/bin/calc 4 '*' 6       # Output: 4 * 6 = 24
+/bin/calc 15 / 3        # Output: 15 / 3 = 5
+/bin/calc 10 / 0        # Error: Division by zero
+```
+
+### Exercise 3: Create an Echo Program
+
+**Goal:** Read stdin and write to stdout (like Unix echo).
+
+**Program - programs/echo2.c:**
+
+```c
+#include <stdio.h>
+#include <unistd.h>
+
+int main(int argc, char *argv[]) {
+    // Echo all arguments, space-separated
+    for (int i = 1; i < argc; i++) {
+        printf("%s", argv[i]);
+        if (i < argc - 1) {
+            printf(" ");
+        }
+    }
+    printf("\n");
+    
+    return 0;
+}
+```
+
+**Enhancement - Add -n flag (no newline):**
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+int main(int argc, char *argv[]) {
+    int newline = 1;  // Default: add newline
+    int start = 1;
+    
+    // Check for -n flag
+    if (argc > 1 && strcmp(argv[1], "-n") == 0) {
+        newline = 0;
+        start = 2;
+    }
+    
+    // Print arguments
+    for (int i = start; i < argc; i++) {
+        printf("%s", argv[i]);
+        if (i < argc - 1) {
+            printf(" ");
+        }
+    }
+    
+    if (newline) {
+        printf("\n");
+    }
+    
+    return 0;
+}
+```
+
+**Test:**
+
+```bash
+/bin/echo2 Hello World
+/bin/echo2 -n No newline
+
+# Use in shell pipeline
+/bin/echo2 test | /bin/cat
+```
+
+### Exercise 4: Implement wc (Word Count)
+
+**Goal:** Read input and count lines, words, and characters.
+
+**Program - programs/wc.c:**
+
+```c
+#include <stdio.h>
+#include <unistd.h>
+
+int main(int argc, char *argv[]) {
+    if (argc < 2) {
+        printf("Usage: wc <file>\n");
+        return 1;
+    }
+    
+    FILE *f = fopen(argv[1], "r");
+    if (!f) {
+        printf("Error: cannot open %s\n", argv[1]);
+        return 1;
+    }
+    
+    int lines = 0, words = 0, chars = 0;
+    int c;
+    int in_word = 0;
+    
+    while ((c = fgetc(f)) != EOF) {
+        chars++;
+        
+        if (c == '\n') {
+            lines++;
+            in_word = 0;
+        } else if (c == ' ' || c == '\t' || c == '\n') {
+            in_word = 0;
+        } else if (!in_word) {
+            words++;
+            in_word = 1;
+        }
+    }
+    
+    if (in_word) lines++;  // Count last line
+    
+    printf("%d %d %d %s\n", lines, words, chars, argv[1]);
+    
+    fclose(f);
+    return 0;
+}
+```
+
+**Test:**
+
+```bash
+# Create a test file
+echo -e "Hello World\nThis is a test" > /tmp/test.txt
+
+# Count it
+/bin/wc /tmp/test.txt
+# Expected: 2 5 26 /tmp/test.txt
+```
+
+### Exercise 5: Multi-Process Program (Shell Launcher)
+
+**Goal:** Use fork/exec to launch other programs.
+
+**Program - programs/launcher.c:**
+
+```c
+#include <stdio.h>
+#include <unistd.h>
+#include <sys/wait.h>
+
+int main(int argc, char *argv[]) {
+    if (argc < 2) {
+        printf("Usage: launcher <program> [args...]\n");
+        return 1;
+    }
+    
+    // Print parent process info
+    printf("[Parent] PID %d launching: %s\n", getpid(), argv[1]);
+    
+    pid_t pid = fork();
+    
+    if (pid == 0) {
+        // Child: prepare arguments and exec
+        char *child_argv[] = {argv[1], argv[2], NULL};
+        char *child_envp[] = {NULL};
+        
+        printf("[Child] PID %d executing %s\n", getpid(), argv[1]);
+        
+        execve(argv[1], child_argv, child_envp);
+        
+        // If we get here, exec failed
+        printf("[Child] ERROR: exec failed\n");
+        return 1;
+    } else if (pid > 0) {
+        // Parent: wait for child
+        int status;
+        printf("[Parent] Waiting for child %d...\n", pid);
+        
+        waitpid(pid, &status, 0);
+        
+        int exit_code = WEXITSTATUS(status);
+        printf("[Parent] Child exited with code: %d\n", exit_code);
+    } else {
+        printf("Fork failed!\n");
+        return 1;
+    }
+    
+    return 0;
+}
+```
+
+**Test:**
+
+```bash
+# Launch a program through the launcher
+/bin/launcher /bin/echo Hello from launcher
+
+# Verify process hierarchy
+/bin/ps
+```
+
+### Challenge: Build Your Own Shell
+
+**Advanced Goal:** Implement a basic shell that:
+
+1. Reads commands from user
+2. Parses arguments (space-separated)
+3. Forks and execs the program
+4. Waits for completion
+5. Loops for next command
+
+**Hints:**
+
+- Use `fgets()` to read input
+- Use `strtok()` to parse arguments
+- Use fork/execve/wait pattern
+- Implement built-in commands (cd, exit, history)
+
 ## Further Reading
 
 - [System Calls](System-Calls.md) - Syscalls used by programs

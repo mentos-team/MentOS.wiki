@@ -62,6 +62,7 @@ Let's understand each one.
 **Why separate from kernel?** The CPU starts in a very limited "real mode" (16-bit). The bootloader does the hard work of switching to "protected mode" (32-bit) so the kernel can run normally.
 
 **Files you'll see:**
+
 - `boot/src/boot.S` - Assembly code that runs first (CPU setup)
 - `boot/src/boot.c` - C code that loads the kernel
 - `boot/linker/boot.lds` - Instructions for where to put code in memory
@@ -110,6 +111,7 @@ Each folder solves one problem:
 **Think of it as:** The brain has different regions (vision, hearing, movement). The kernel has different subsystems (processes, memory, files).
 
 **Key files to explore:**
+
 - `kernel/src/kernel.c` - The `kmain()` function (kernel starts here)
 - `kernel/src/process/scheduler.c` - How the CPU is shared between programs
 - `kernel/src/mem/paging.c` - How each program gets "virtual" memory
@@ -145,6 +147,7 @@ lib/
 ```
 
 **Key files to explore:**
+
 - `lib/inc/unistd.h` - System call declarations
 - `lib/inc/sys/ipc.h` - IPC-related header file
 - `lib/src/unistd/` - Implementation of fork(), exec(), read(), write(), etc.
@@ -209,6 +212,7 @@ filesystem/          # → filesystem/ (root filesystem template)
 ```
 
 **Filesystem backend:**
+
 - **Built-on:** EXT2 filesystem (see `kernel/src/fs/ext2.c`)
 - **VFS layer:** `kernel/src/fs/vfs.c` - Virtual File System abstraction
 - **Drivers:** `kernel/src/fs/` - Contains ext2, procfs, pipe drivers
@@ -370,6 +374,7 @@ User Program wants to read a file:
 ```
 
 **Key rules:**
+
 1. User programs CANNOT directly access hardware
 2. User programs CANNOT read other program's memory
 3. User programs MUST use system calls for privileged operations

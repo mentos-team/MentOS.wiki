@@ -452,6 +452,329 @@ uint64_t end = read_tsc();
 pr_info("Operation took %llu cycles\n", end - start);
 ```
 
+## Hands-On Exercises
+
+### Exercise 1: Debug a Segmentation Fault
+
+**Goal:** Use GDB to find and fix a crash.
+
+**Buggy Program - programs/buggy_segfault.c:**
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+int main(int argc, char *argv[]) {
+    // BUG: Not checking if argv[1] exists
+    char *input = argv[1];
+    
+    printf("Input: %s\n", input);  // CRASH if no argument!
+    printf("Length: %lu\n", strlen(input));
+    
+    return 0;
+}
+```
+
+**Steps:**
+
+1. Compile normally: `make buggy_segfault`
+2. In MentOS, run without arguments: `/bin/buggy_segfault` → Crashes!
+3. Connect GDB and set breakpoint:
+
+   ```gdb
+   make qemu-gdb
+   # In GDB:
+   (gdb) b main
+   (gdb) c
+   (gdb) n              # Step through
+   (gdb) print argv     # Inspect arguments
+   (gdb) print argv[1]  # NULL!
+   ```
+
+4. **Fix:** Add argument checking:
+
+   ```c
+   if (argc < 2) {
+       printf("Usage: %s <input>\n", argv[0]);
+       return 1;
+   }
+   ```
+
+### Exercise 2: Add Debug Logging
+
+**Goal:** Use kernel logging to trace execution.
+
+**Program - programs/trace_demo.c:**
+
+```c
+#include <stdio.h>
+#include <unistd.h>
+
+int main() {
+    printf("Program started\n");
+    
+    for (int i = 0; i < 5; i++) {
+        printf("Loop iteration %d\n", i);
+        sleep(1);
+    }
+    
+    printf("Program ending\n");
+    return 0;
+}
+```
+
+**With Debugging:**
+
+```bash
+# Boot with GDB
+make qemu-gdb
+
+# Set breakpoint at specific line
+(gdb) b trace_demo.c:8
+(gdb) c
+
+# Inspect state
+(gdb) print i
+(gdb) list     # Show source code
+```
+
+### Exercise 3: Debug a Data Structure
+
+**Goal:** Inspect complex data structures in GDB.
+
+**Program - programs/debug_struct.c:**
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+struct Person {
+    char name[50];
+    int age;
+    int id;
+};
+
+int main() {
+    struct Person people[] = {
+        {"Alice", 25, 1},
+        {"Bob", 30, 2},
+        {"Charlie", 35, 3}
+    };
+    
+    printf("People array:\n");
+    for (int i = 0; i < 3; i++) {
+        printf("  %s, age %d, ID %d\n", 
+               people[i].name, 
+               people[i].age, 
+               people[i].id);
+    }
+    
+    return 0;
+}
+```
+
+**Debug:**
+
+```gdb
+(gdb) b debug_struct.c:17      # Breakpoint in loop
+(gdb) c
+(gdb) print people[0]          # Show struct
+(gdb) print people[0].name     # Show field
+(gdb) x/50c people[0].name     # Show raw memory
+(gdb) n                        # Step through
+```
+
+### Exercise 4: Memory Debugging
+
+**Goal:** Detect memory errors (uninitialized, leaks, etc.).
+
+**Buggy Program - programs/memory_bug.c:**
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+int main() {
+    // BUG 1: Use uninitialized variable
+    int *data = malloc(10 * sizeof(int));
+    printf("Value: %d\n", data[0]);  // Garbage value!
+    
+    // BUG 2: Access out of bounds
+    data[100] = 42;                  // Overflow!
+    
+    // BUG 3: Memory leak
+    free(data);
+    printf("Value after free: %d\n", data[0]);  // Use-after-free!
+    
+    return 0;
+}
+```
+
+**Find Problems:**
+
+```gdb
+(gdb) b memory_bug.c:7
+(gdb) c
+(gdb) print data[0]        # Uninitialized!
+(gdb) print &data[100]     # Out of bounds
+(gdb) n                    # Execute free
+(gdb) print data[0]        # Use-after-free
+```
+
+**Fix:**
+
+```c
+// Initialize
+for (int i = 0; i < 10; i++) data[i] = 0;
+
+// Check bounds
+if (index >= 10) {
+    printf("Index out of bounds!\n");
+    return 1;
+}
+
+// Don't access after free
+free(data);
+data = NULL;  // Set to NULL for safety
+```
+
+### Exercise 5: Breakpoint and Inspection
+
+**Goal:** Master GDB breakpoints and inspection.
+
+**Test Program:**
+
+```c
+#include <stdio.h>
+
+int add(int a, int b) {
+    return a + b;
+}
+
+int main() {
+    int x = 10;
+    int y = 20;
+    int sum = add(x, y);
+    printf("Sum: %d\n", sum);
+    return 0;
+}
+```
+
+**GDB Session:**
+
+```gdb
+# Set breakpoint before line
+(gdb) b <filename>.c:3           # In add() function
+
+# Continue to breakpoint
+(gdb) c
+
+# Inspect local variables
+(gdb) info locals
+(gdb) print a
+(gdb) print b
+
+# Inspect register
+(gdb) info registers
+(gdb) disassemble               # Show assembly
+
+# Modify variable during execution
+(gdb) set variable a = 100
+(gdb) print a
+
+# Continue
+(gdb) n                         # Next line
+(gdb) s                         # Step into function
+(gdb) finish                    # Run to function return
+```
+
+### Exercise 6: Kernel Debugging
+
+**Goal:** Debug kernel code with GDB.
+
+**Steps:**
+
+1. Start GDB kernel debugging:
+
+   ```bash
+   make qemu-gdb
+   ```
+
+2. Set kernel breakpoint:
+
+   ```gdb
+   (gdb) b sys_fork              # Break on fork syscall
+   (gdb) c
+   ```
+
+3. In MentOS:
+
+   ```bash
+   /bin/shell &                  # Background shell
+   ```
+
+4. Back in GDB:
+
+   ```gdb
+   # GDB will break when fork is called
+   (gdb) print pid              # Inspect variable
+   (gdb) bt                      # Backtrace - how did we get here?
+   ```
+
+5. **Analyze backtrace:**
+
+   ```
+   #0 sys_fork () at kernel/src/process/process.c:123
+   #1 syscall_handler () at kernel/src/system/syscall.c:45
+   #2 0x00001234 in [userspace]
+   ```
+
+### Exercise 7: Using Breakpoints Effectively
+
+**Common GDB Commands:**
+
+```gdb
+# Set conditional breakpoint
+(gdb) b kernel/src/fs/vfs.c:200 if fd > 10
+
+# Breakpoint with command
+(gdb) b sys_read
+(gdb) commands
+> print fd
+> print buf
+> print count
+> continue
+> end
+
+# Watchpoint (break on variable change)
+(gdb) watch process_count
+
+# List all breakpoints
+(gdb) info break
+
+# Delete breakpoint
+(gdb) delete 1
+
+# Disable/enable
+(gdb) disable 1
+(gdb) enable 1
+```
+
+### Challenge: Debug a Complex Issue
+
+**Scenario:** Your program crashes inconsistently.
+
+**Steps:**
+
+1. Run program until crash
+2. Use GDB to inspect crash point
+3. Look at backtrace (`bt` command)
+4. Examine local variables
+5. Set breakpoints before crash
+6. Trace execution step-by-step
+7. Find root cause
+8. Fix and verify
+
 ## Tools
 
 ### objdump

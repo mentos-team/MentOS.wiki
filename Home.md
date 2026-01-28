@@ -10,6 +10,55 @@ MentOS (Mentoring Operating System) is an open-source educational operating syst
 - **[[Architecture]]** - Understand the project structure
 - **[[Development Guide]]** - Add programs and features
 
+## 🎓 Learning Paths
+
+Choose a path based on your learning goals:
+
+### Path 1: Understanding Boot-to-Shell (Recommended for beginners)
+
+Start here to understand how MentOS boots and runs programs:
+
+1. **[[Getting Started]]** - Set up development environment
+2. **[[Architecture]]** - Understand high-level structure
+3. **[[Bootloader]]** - See first code that runs
+4. **[[Kernel]]** - Learn core OS functionality
+5. **[[C Library]]** - Understand program support
+6. **[[Userspace Programs]]** - Write your own programs
+7. **[[System Calls]]** - Create custom system calls
+
+**Outcome:** You understand the full boot-to-shell pipeline and can modify any layer.
+
+### Path 2: Kernel Development (For systems students)
+
+Deep dive into OS internals:
+
+1. **[[Architecture]]** - Project layout
+2. **[[System Calls]]** - How programs talk to kernel
+3. **[[Scheduling]]** - Process scheduling algorithms
+4. **[[File Systems]]** - EXT2 filesystem implementation
+5. **[[IPC]]** - Inter-process communication
+6. **[[Debugging]]** - Debug kernel issues
+
+**Outcome:** You can implement new kernel features and fix kernel bugs.
+
+### Path 3: Userspace Development (For application developers)
+
+Build programs on MentOS:
+
+1. **[[Getting Started]]** - Setup
+2. **[[C Library]]** - Available functions
+3. **[[Userspace Programs]]** - How to write programs
+4. **[[System Calls]]** - Available syscalls
+5. **[[Debugging]]** - Debug your programs
+
+**Outcome:** You can write and test userspace applications on MentOS.
+
+### Path 4: Troubleshooting (When things break)
+
+- **[[Debugging]]** - GDB, kernel logs, common issues
+- **[[Running MentOS]]** - Boot problems
+- **[[System Calls]]** - Syscall issues
+
 ## 📚 Core Components
 
 - **[[Bootloader]]** - First code executed, loads the kernel
@@ -48,22 +97,105 @@ There are many educational operating systems, but MentOS stands out by:
 
 Parts of MentOS are inherited or inspired by [DreamOS](https://github.com/dreamos82/DreamOs) by Ivan Gualandri.
 
-## 📖 Navigation Guide
+## 📖 Learning Paths
 
-**New to OS development?** Follow this path:
+Choose a path based on your interests and experience level:
 
-1. Start with [[Getting Started]] to set up your environment
-2. Read [[Architecture]] to understand the project structure
-3. Follow [[Building MentOS]] to compile your first build
-4. Try [[Running MentOS]] to boot the OS
-5. Explore [[Development Guide]] to make your first change
+### 👶 Path 1: Getting Started (Beginner - ~1 hour)
 
-**Want to dive deep?** Check out:
+**Goal**: Get MentOS running on your machine
 
-- [[Kernel]] - Core kernel components (memory, processes, drivers)
-- [[System Calls]] - How userspace talks to the kernel
-- [[Scheduling]] - CPU scheduling algorithms explained
-- [[File Systems]] - VFS and EXT2 implementation
+1. **[[Getting Started]]** (10 min) - Install prerequisites and tools
+2. **[[Building MentOS]]** (10 min) - Compile the OS
+3. **[[Running MentOS]]** (10 min) - Boot and interact with the OS
+4. **[[Development Guide]]** (20 min) - Make your first change (add a simple program)
+5. **[[Debugging]]** (10 min) - Learn basic debugging with GDB
+
+**What you'll learn:** How to build and run a complete OS from source.
+
+---
+
+### 🧠 Path 2: Core Concepts (Intermediate - ~2 hours)
+
+**Goal**: Understand how OS kernels work
+
+1. **[[Architecture]]** (20 min) - Project structure and layers
+2. **[[Bootloader]]** (15 min) - How the OS starts
+3. **[[Kernel]]** (30 min) - Process management, memory, filesystems
+4. **[[Scheduling]]** (20 min) - How the CPU is shared between processes
+5. **[[System Calls]]** (20 min) - How user programs request kernel services
+6. **[[IPC]]** (15 min) - How processes communicate
+
+**What you'll learn:** The fundamental components of an operating system.
+
+---
+
+### 💻 Path 3: Hands-On Development (Advanced - ~3 hours)
+
+**Goal**: Write code that runs in the kernel or userspace
+
+1. **[[Architecture]]** (20 min) - Understand the structure
+2. **[[System Calls]]** (25 min) - Learn syscall architecture
+3. **[[Userspace Programs]]** (30 min) - Write C programs for MentOS
+4. **[[File Systems]]** (25 min) - Understand how files work
+5. **[[Debugging]]** (20 min) - Advanced debugging techniques
+6. **[[Development Guide]]** (20 min) - Add new features
+7. **[[Contributing]]** (10 min) - Submit your changes
+
+**What you'll learn:** How to develop both userspace and kernel code.
+
+---
+
+### 🏗️ Path 4: Deep Dive - The Full Stack (Expert - ~6 hours)
+
+**Goal**: Understand every layer from hardware to applications
+
+**Order:**
+
+1. [[Getting Started]] → [[Building MentOS]] → [[Running MentOS]]
+2. [[Architecture]] → [[Bootloader]] → [[Kernel]]
+3. [[Scheduling]] → [[File Systems]] → [[IPC]]
+4. [[System Calls]] → [[Userspace Programs]] → [[C Library]]
+5. [[Debugging]] → [[Development Guide]] → [[Contributing]]
+
+**What you'll learn:** Complete OS architecture from boot to applications.
+
+---
+
+### 🎯 Quick Reference by Topic
+
+**I want to understand...**
+
+- **How processes work** → [[Kernel]] (Process Management section)
+- **How memory is managed** → [[Kernel]] (Memory Management section)
+- **How files are stored** → [[File Systems]]
+- **How programs run** → [[Userspace Programs]]
+- **How processes talk** → [[IPC]]
+- **How programs communicate with kernel** → [[System Calls]]
+- **How the OS starts** → [[Bootloader]]
+- **How to write a program** → [[Userspace Programs]] → [[Development Guide]]
+- **How to debug issues** → [[Debugging]]
+- **How to contribute code** → [[Contributing]]
+
+---
+
+## 📖 Navigation by Experience
+
+**New to OS development?** Start with:
+
+- [[Getting Started]] → [[Building MentOS]] → [[Running MentOS]]
+
+**Familiar with Linux?** Jump to:
+
+- [[Architecture]] → [[Kernel]] → [[Debugging]]
+
+**Want to modify kernel?** Read:
+
+- [[Kernel]] → [[System Calls]] → [[Development Guide]]
+
+**Want to write programs?** Read:
+
+- [[Userspace Programs]] → [[C Library]] → [[Development Guide]]
 
 ## 🤝 Contributing
 
