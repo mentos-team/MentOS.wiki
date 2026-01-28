@@ -1,5 +1,3 @@
-# The C Library (libc) in MentOS
-
 This page teaches you about the C Library - the bridge between your programs and the kernel.
 
 **Important:** All source code references point to `lib/inc/` for headers and `lib/src/` for implementations in the MentOS repository.
