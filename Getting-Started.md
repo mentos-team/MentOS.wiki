@@ -1,5 +1,3 @@
-# Getting Started
-
 This guide will help you set up your development environment for MentOS.
 
 ## Prerequisites
@@ -36,7 +34,7 @@ sudo apt-get install -y gcc-i686-linux-gnu libc6-dev-i386-cross
 
 ### macOS
 
-For macOS, you'll need to install cross-compilation tools. The recommended approach is using Homebrew:
+For macOS, you'll need to install cross-compilation tools using Homebrew:
 
 ```bash
 brew install i686-elf-gcc
@@ -44,6 +42,17 @@ brew install nasm
 brew install cmake
 brew install qemu
 ```
+
+When building MentOS on macOS, you must use the provided toolchain file:
+
+```bash
+cd MentOS
+mkdir build && cd build
+cmake .. -DCMAKE_TOOLCHAIN_FILE=../tools/toolchain-i686-elf.cmake
+make
+```
+
+The toolchain file configures CMake to use the `i686-elf-gcc` cross-compiler instead of the native macOS compiler.
 
 ## Verify Installation
 
