@@ -2,6 +2,13 @@
 
 This page teaches you how processes communicate and synchronize with each other in MentOS.
 
+**Important:** All code examples and APIs shown here are **MentOS-specific**. The implementation is in:
+- **Header files:** `lib/inc/sys/sem.h`, `lib/inc/sys/msg.h`, `lib/inc/sys/shm.h`
+- **Kernel implementation:** `kernel/src/ipc/sem.c`, `kernel/src/ipc/msg.c`, `kernel/src/ipc/shm.c`
+- **System calls:** `kernel/inc/system/syscall.h` (sys_semget, sys_msgget, sys_shmget, etc.)
+
+You can find working test programs in `userspace/tests/` (t_msgget.c, t_shmget.c, etc.) that demonstrate these IPC mechanisms on real MentOS systems.
+
 ## The Problem: Processes Need to Talk
 
 Imagine you're building a web server:
@@ -250,6 +257,12 @@ int semctl(int semid, int semnum, int cmd, union semun arg);
 // cmd: GETVAL, SETVAL, IPC_RMID (remove), IPC_STAT
 ```
 
+**MentOS Implementation Details:**
+- Header: `lib/inc/sys/sem.h` - Defines semaphore structures and function declarations
+- Kernel: `kernel/src/ipc/sem.c` - Implements semget, semop, semctl system calls
+- Syscalls: `kernel/inc/system/syscall.h` - System call interface (sys_semget, sys_semop, sys_semctl)
+- See also: `userspace/tests/` - Test programs demonstrating semaphore usage
+
 ## 2. Message Queues - "Mailbox for Processes"
 
 ### What is a Message Queue?
@@ -432,6 +445,13 @@ ssize_t msgrcv(int msqid, void *msgp, size_t msgsz, long msgtyp, int msgflg);
 int msgctl(int msqid, int cmd, struct msqid_ds *buf);
 // cmd: IPC_RMID (remove), IPC_STAT, IPC_SET
 ```
+
+**MentOS Implementation Details:**
+- Header: `lib/inc/sys/msg.h` - Defines message queue structures (msgbuf, msqid_ds, etc.)
+- Kernel: `kernel/src/ipc/msg.c` - Implements msgget, msgsnd, msgrcv, msgctl system calls
+- Syscalls: `kernel/inc/system/syscall.h` - System call interface (sys_msgget, sys_msgsnd, sys_msgrcv, sys_msgctl)
+- Constants: MSGMAX (8192), MSGMNB (16384) defined in `lib/inc/sys/msg.h`
+- Example: `userspace/tests/t_msgget.c` - Complete working test program on MentOS
 
 ## 3. Shared Memory - "Shared Whiteboard"
 
@@ -653,6 +673,13 @@ int shmdt(const void *shmaddr);
 int shmctl(int shmid, int cmd, struct shmid_ds *buf);
 // cmd: IPC_RMID (remove), IPC_STAT, IPC_SET
 ```
+
+**MentOS Implementation Details:**
+- Header: `lib/inc/sys/shm.h` - Defines shared memory structures (shmid_ds, shmatt_t, etc.)
+- Kernel: `kernel/src/ipc/shm.c` - Implements shmget, shmat, shmdt, shmctl system calls
+- Syscalls: `kernel/inc/system/syscall.h` - System call interface (sys_shmget, sys_shmat, sys_shmdt, sys_shmctl)
+- Flags: SHM_RDONLY, SHM_RND, SHM_REMAP, SHM_EXEC defined in `lib/inc/sys/shm.h`
+- Example: `userspace/tests/t_shmget.c` - Complete working test program on MentOS
 
 ## Choosing the Right IPC Mechanism
 
