@@ -1,5 +1,3 @@
-# Features
-
 Complete list of implemented and planned features in MentOS.
 
 ## High Priority Features
