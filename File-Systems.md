@@ -1,5 +1,3 @@
-# Filesystem
-
 This page covers the Virtual File System (VFS) layer and supported filesystem implementations.
 
 ## Overview
@@ -539,11 +537,3 @@ mount -t ext2 rootfs.img /tmp/mnt
 cp programs /tmp/mnt/bin
 umount /tmp/mnt
 ```
-
-## Further Reading
-
-- [System Calls](System-Calls.md) - File operation syscalls
-- [Kernel](Kernel.md) - VFS implementation details
-- [Development Guide](Development-Guide.md) - Using filesystem in programs
-- EXT2 Specification - Complete filesystem format
-- Linux kernel documentation - VFS architecture
