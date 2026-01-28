@@ -2,6 +2,8 @@
 
 This page teaches you how the MentOS kernel works - the **brain of the operating system**.
 
+**Important:** All code examples and implementation details are from the actual MentOS kernel source code. You can explore these files in `kernel/` directory of the MentOS repository.
+
 ## What is a Kernel?
 
 The kernel is the core program that:
@@ -81,7 +83,7 @@ This happens 100 times per second, so it feels seamless!
 
 ### Key Data Structure: task_struct
 
-Every running program is represented by a `task_struct`:
+Every running program is represented by a `task_struct` (see `kernel/inc/process/task.h`):
 
 ```c
 struct task_struct {
@@ -113,6 +115,8 @@ struct task_struct {
 };
 ```
 
+**MentOS Implementation:** See `kernel/inc/process/task.h` for full definition and `kernel/src/process/` for task management code.
+
 **Real-world analogy:** Think of `task_struct` as a "snapshot" of a program. The kernel can freeze any program, save its snapshot, load another program's snapshot, and resume it - like saving your game progress!
 
 ### Scheduling Algorithms
@@ -127,6 +131,7 @@ Queue: [A, B, C]
 → Run C for 10ms
 → Repeat
 ```
+**Implementation:** `kernel/src/process/scheduler.c`
 
 **2. Completely Fair Scheduler (CFS)** - Linux-inspired
 ```text
@@ -137,6 +142,7 @@ Track "virtual runtime" for each process:
 
 → Pick process with lowest vruntime (C)
 ```
+**Implementation:** `kernel/src/process/scheduler.c` (CFS mode)
 
 **3. Priority-based** - Higher priority = more CPU
 ```text
@@ -200,6 +206,8 @@ pid_t sys_fork(void)
 **The Problem:** Multiple programs running, but they all need memory. How do we prevent them from overwriting each other?
 
 **The Solution:** **Virtual memory** - each program thinks it has the entire address space (0x00000000 - 0xBFFFFFFF) to itself!
+
+**MentOS Implementation:** `kernel/src/mem/` - Contains paging, page tables, memory allocators
 
 ### How Paging Works
 
@@ -368,6 +376,8 @@ See [[File Systems]] for complete details.
 
 **The Solution:** **Interrupts** - hardware signals that pause the CPU and run a handler function.
 
+**MentOS Implementation:** `kernel/src/arch/i386/` (interrupt setup), `kernel/src/interrupt/` (IDT, handlers)
+
 ### Types of Interrupts
 
 ```text
@@ -377,7 +387,7 @@ Hardware Interrupts (IRQs):
   IRQ 14/15: Disk (ATA)
 
 Software Interrupts:
-  INT 0x80: System calls
+  INT 0x80: System calls (see kernel/inc/system/syscall.h)
 
 CPU Exceptions:
   0: Divide by zero
