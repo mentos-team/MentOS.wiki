@@ -1,5 +1,3 @@
-# Scheduling
-
 CPU scheduling algorithms in MentOS.
 
 ## Overview
