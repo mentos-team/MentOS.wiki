@@ -1,303 +1,745 @@
-This page covers IPC mechanisms implemented in MentOS for process synchronization and communication.
+# Inter-Process Communication (IPC)
 
-## Overview
+This page teaches you how processes communicate and synchronize with each other in MentOS.
+
+## The Problem: Processes Need to Talk
+
+Imagine you're building a web server:
+
+- **Process A** - Accepts connections from clients
+- **Process B** - Processes requests
+- **Process C** - Accesses the database
+
+How do they coordinate? How does A tell B "here's a new request"? How does B tell C "fetch this data"?
+
+**The challenge:** Processes are **isolated** - they have separate memory spaces and can't directly access each other's variables.
+
+**The solution:** **Inter-Process Communication (IPC)** - mechanisms that let processes:
+1. **Send messages** to each other
+2. **Share memory** for fast data exchange
+3. **Synchronize** their actions (locks, barriers)
+
+## The Three IPC Mechanisms
 
 MentOS provides three classical System V IPC mechanisms:
 
-1. **Semaphores** - Synchronization primitives
-2. **Message Queues** - Asynchronous communication
-3. **Shared Memory** - High-speed direct memory access
-
-**Key Files:**
-
-- `kernel/inc/ipc/ipc.h` - Common IPC structures
-- `kernel/src/ipc/ipc.c` - IPC permission checking
-- `kernel/src/ipc/sem.c` - Semaphore implementation
-- `kernel/src/ipc/msg.c` - Message queue implementation
-- `kernel/src/ipc/shm.c` - Shared memory implementation
-
-## IPC Structures
-
-### IPC Permission Structure
-
-All IPC objects share permission model:
-
-```c
-struct ipc_perm {
-    key_t key;          // IPC key used to create object
-    uid_t uid;          // Creator UID
-    gid_t gid;          // Creator GID
-    uid_t cuid;         // Current owner UID
-    gid_t cgid;         // Current owner GID
-    mode_t mode;        // Permission bits (0777)
-    unsigned short seq; // Sequence number
-};
+```text
+┌──────────────────┬─────────────────────┬──────────────────────┐
+│  Semaphores      │  Message Queues     │  Shared Memory       │
+├──────────────────┼─────────────────────┼──────────────────────┤
+│ Synchronization  │ Async messaging     │ Fast data sharing    │
+│ (locks, signals) │ (send/receive)      │ (direct memory)      │
+│                  │                     │                      │
+│ Use when:        │ Use when:           │ Use when:            │
+│ • Need mutex     │ • Sending commands  │ • Large data         │
+│ • Counting       │ • Job queues        │ • High speed         │
+│ • Barriers       │ • Event passing     │ • Low latency        │
+└──────────────────┴─────────────────────┴──────────────────────┘
 ```
 
-**Permission Bits:**
+Let's learn each one with practical examples!
 
-- 0700 (user rwx) - Owner access
-- 0070 (group rwx) - Group access
-- 0007 (other rwx) - Public access
-- Similar to file permissions
+## 1. Semaphores - "Traffic Lights for Processes"
 
-**Access Checks:**
+### What is a Semaphore?
 
-```c
-// Superuser (uid=0) always has access
-// Owner (uid == cuid) uses 0700 permissions
-// Group member (gid == cgid) uses 0070 permissions
-// Others use 0007 permissions
-```
+A semaphore is a **counter** that processes can:
+- **Decrease** (P operation / wait) - "Wait for resource"
+- **Increase** (V operation / signal) - "Release resource"
 
-### Key Generation
+If a process tries to decrease below 0, it **blocks** (sleeps) until another process increases it.
 
-```c
-key_t key = ftok("/some/file", 'A');  // Generate key from path + char
-```
+**Real-world analogy:** A parking lot with N spaces:
+- **sem_value = N** means N spaces available
+- Car enters → decrease (P operation)
+- Car leaves → increase (V operation)
+- If sem_value = 0, cars wait
 
-Or use predefined keys:
+### Example 1: Mutual Exclusion (Mutex)
 
-```c
-#define IPC_PRIVATE 0  // Private resource, only accessible by related processes
-```
+**Problem:** Two processes want to write to the same file. If both write simultaneously, data gets corrupted.
 
-## Semaphores
-
-Semaphores are counters used for process synchronization and mutual exclusion.
-
-**Key Files:**
-
-- `kernel/inc/sys/sem.h` - Semaphore definitions
-- `kernel/src/ipc/sem.c` - Semaphore implementation
-
-### Creating/Opening Semaphore Sets
+**Solution:** Use a binary semaphore (0 or 1) as a lock.
 
 ```c
+// File: mutex_writer.c
 #include <sys/sem.h>
+#include <stdio.h>
+#include <unistd.h>
+#include <fcntl.h>
 
-int semid = semget(key_t key, int nsems, int semflg);
-```
-
-**Parameters:**
-
-- `key`: IPC key (or IPC_PRIVATE)
-- `nsems`: Number of semaphores in set
-- `semflg`: Flags
-  - `IPC_CREAT` - Create if doesn't exist
-  - `IPC_EXCL` - Fail if exists (used with IPC_CREAT)
-  - Permission bits (e.g., 0666)
-
-**Returns:**
-
-- Semaphore set ID on success
-- -1 on error
-
-**Example:**
-
-```c
-int semid = semget(IPC_PRIVATE, 3, IPC_CREAT | 0666);
-if (semid < 0) {
-    perror("semget");
-    exit(1);
+int main(void)
+{
+    // 1. Create/get semaphore initialized to 1 (unlocked)
+    int semid = semget(1234, 1, IPC_CREAT | 0666);
+    
+    union semun {
+        int val;
+    } arg;
+    arg.val = 1;
+    semctl(semid, 0, SETVAL, arg);  // Set to 1 (unlocked)
+    
+    // 2. LOCK (P operation - decrease semaphore)
+    struct sembuf lock = {0, -1, 0};
+    printf("Trying to acquire lock...\n");
+    semop(semid, &lock, 1);  // Blocks if sem = 0
+    printf("Lock acquired!\n");
+    
+    // 3. CRITICAL SECTION
+    int fd = open("/shared_file.txt", O_WRONLY | O_APPEND);
+    write(fd, "My data\n", 8);
+    close(fd);
+    sleep(2);  // Simulate work
+    
+    // 4. UNLOCK (V operation - increase semaphore)
+    struct sembuf unlock = {0, 1, 0};
+    semop(semid, &unlock, 1);
+    printf("Lock released!\n");
+    
+    return 0;
 }
 ```
 
-### Semaphore Operations
+**What happens:**
+```text
+Process A                    Process B
+  │                             │
+  ├─ semop(-1) → sem=0          │
+  ├─ Critical section           ├─ semop(-1) → BLOCKS (sem=0)
+  ├─ (writing file)             │   (waits here)
+  ├─ semop(+1) → sem=1          │
+  │                             ├─ Unblocked! sem=0
+  │                             ├─ Critical section
+  │                             ├─ semop(+1) → sem=1
+```
+
+### Example 2: Producer-Consumer with Counting Semaphore
+
+**Problem:** Producer creates items, consumer processes them. Need to track how many items are available.
 
 ```c
+// File: producer.c
+#include <sys/sem.h>
+#include <stdio.h>
+
+int main(void)
+{
+    // Create semaphore initialized to 0 (no items)
+    int semid = semget(5678, 1, IPC_CREAT | 0666);
+    
+    union semun { int val; } arg;
+    arg.val = 0;
+    semctl(semid, 0, SETVAL, arg);
+    
+    // Produce 10 items
+    for (int i = 0; i < 10; i++) {
+        printf("Producing item %d\n", i);
+        
+        // Signal that item is ready (V operation)
+        struct sembuf signal = {0, 1, 0};
+        semop(semid, &signal, 1);  // sem++
+        
+        sleep(1);  // Simulate work
+    }
+    
+    return 0;
+}
+```
+
+```c
+// File: consumer.c
+#include <sys/sem.h>
+#include <stdio.h>
+
+int main(void)
+{
+    int semid = semget(5678, 1, 0);  // Get existing semaphore
+    
+    // Consume 10 items
+    for (int i = 0; i < 10; i++) {
+        // Wait for item (P operation)
+        struct sembuf wait = {0, -1, 0};
+        semop(semid, &wait, 1);  // Blocks if sem=0
+        
+        printf("Consuming item %d\n", i);
+    }
+    
+    // Clean up
+    semctl(semid, 0, IPC_RMID);
+    return 0;
+}
+```
+
+**Behavior:**
+```text
+Time  Producer           Semaphore   Consumer
+0     Produces item 0    1           (blocked, waiting)
+1     Produces item 1    2           Consumes item 0 (sem=1)
+2     Produces item 2    2           Consumes item 1 (sem=1)
+3     (paused)           1           Consumes item 2 (sem=0, blocks)
+4     Produces item 3    1           Consumes item 3
+...
+```
+
+### Example 3: Barrier Synchronization
+
+**Problem:** 5 processes must all reach a checkpoint before any can continue.
+
+```c
+// File: barrier.c
+#include <sys/sem.h>
+#include <stdio.h>
+#include <unistd.h>
+
+#define NUM_PROCS 5
+
+int main(void)
+{
+    int semid = semget(9999, 1, IPC_CREAT | 0666);
+    
+    union semun { int val; } arg;
+    arg.val = 0;
+    semctl(semid, 0, SETVAL, arg);  // Initialize to 0
+    
+    pid_t pid = fork();
+    if (pid == 0) {
+        // Child process
+        printf("Process %d: doing work...\n", getpid());
+        sleep(getpid() % 3);  // Random work time
+        
+        printf("Process %d: reached barrier\n", getpid());
+        
+        // Signal arrival
+        struct sembuf signal = {0, 1, 0};
+        semop(semid, &signal, 1);
+        
+        // Wait for all to arrive (sem must reach NUM_PROCS)
+        struct sembuf wait = {0, -NUM_PROCS, 0};
+        semop(semid, &wait, 1);
+        
+        printf("Process %d: barrier released!\n", getpid());
+        return 0;
+    }
+    
+    // Parent: wait for child
+    wait(NULL);
+    return 0;
+}
+```
+
+### Semaphore API Summary
+
+```c
+// Create/get semaphore set
+int semid = semget(key_t key, int nsems, int flags);
+// key: IPC key (use ftok() or hard-coded number)
+// nsems: number of semaphores in set
+// flags: IPC_CREAT | IPC_EXCL | 0666 (permissions)
+
+// Operations
 struct sembuf {
-    unsigned short sem_num;  // Semaphore number in set
-    short sem_op;            // Operation (-1, 0, or positive)
+    unsigned short sem_num;  // Which semaphore in set
+    short sem_op;            // Operation: <0=wait, >0=signal, 0=wait-for-zero
     short sem_flg;           // IPC_NOWAIT, SEM_UNDO
 };
+int semop(int semid, struct sembuf *ops, unsigned nsops);
 
-int result = semop(int semid, struct sembuf *sops, unsigned nsops);
+// Control
+union semun { int val; };
+int semctl(int semid, int semnum, int cmd, union semun arg);
+// cmd: GETVAL, SETVAL, IPC_RMID (remove), IPC_STAT
 ```
 
-**Semaphore Operations:**
+## 2. Message Queues - "Mailbox for Processes"
 
-- `sem_op > 0` - V operation (unlock/signal) - Increase counter
-- `sem_op < 0` - P operation (lock/wait) - Decrease counter, block if would go negative
-- `sem_op == 0` - Wait for zero
+### What is a Message Queue?
 
-**Flags:**
+A message queue is a **mailbox** where processes can:
+- **Send messages** (like putting a letter in a mailbox)
+- **Receive messages** (like checking your mailbox)
 
-- `IPC_NOWAIT` - Non-blocking (return EAGAIN instead of blocking)
-- `SEM_UNDO` - Undo on process exit (automatic unlocking)
+Messages are **typed** - you can send/receive specific message types.
 
-#### Example: Mutual Exclusion (Mutex)
+**Key features:**
+- **Asynchronous** - sender doesn't wait for receiver
+- **Ordered** - FIFO (first in, first out)
+- **Persistent** - messages stay until received
+- **Type-based** - can select messages by type
 
-```c
-// Create binary semaphore (0 or 1) initialized to 1
-int semid = semget(key, 1, IPC_CREAT | 0666);
-semctl(semid, 0, SETVAL, 1);
+### Example 1: Simple Command Passing
 
-// Lock (P operation)
-struct sembuf lock_op = {0, -1, 0};
-semop(semid, &lock_op, 1);
-
-// Critical section
-printf("In critical section\n");
-
-// Unlock (V operation)
-struct sembuf unlock_op = {0, 1, 0};
-semop(semid, &unlock_op, 1);
-```
-
-#### Example: Barrier/Synchronization
+**Problem:** A controller process wants to send commands to worker processes.
 
 ```c
-int nprocs = 5;
-int semid = semget(key, 1, IPC_CREAT | 0666);
-semctl(semid, 0, SETVAL, 0);  // Initialize to 0
-
-// Each process
-printf("Before barrier\n");
-
-// Signal
-struct sembuf signal_op = {0, 1, 0};
-semop(semid, &signal_op, 1);
-
-// Wait for all to signal (5 signals)
-struct sembuf wait_op = {0, -5, SEM_UNDO};
-semop(semid, &wait_op, 1);
-
-printf("After barrier\n");
-```
-
-### Semaphore Control
-
-```c
-union semun {
-    int val;
-    struct semid_ds *buf;
-    unsigned short *array;
-};
-
-int result = semctl(int semid, int semnum, int cmd, union semun arg);
-```
-
-**Commands:**
-
-- `GETVAL` - Get semaphore value
-- `SETVAL` - Set semaphore value
-- `GETPID` - Get PID of process that did last operation
-- `GETNCNT` - Get count of processes waiting for increase
-- `GETZCNT` - Get count of processes waiting for zero
-- `GETALL` - Get all values in set
-- `SETALL` - Set all values
-- `IPC_STAT` - Get metadata
-- `IPC_SET` - Set metadata
-- `IPC_RMID` - Remove semaphore set
-
-#### Example: Get and Set
-
-```c
-// Get current value
-int val = semctl(semid, 0, GETVAL);
-printf("Semaphore value: %d\n", val);
-
-// Set new value
-union semun arg;
-arg.val = 5;
-semctl(semid, 0, SETVAL, arg);
-```
-
-## Message Queues
-
-Message queues allow asynchronous message passing between processes.
-
-**Key Files:**
-
-- `kernel/inc/sys/msg.h` - Message queue definitions
-- `kernel/src/ipc/msg.c` - Message queue implementation
-
-### Creating/Opening Message Queues
-
-```c
+// File: controller.c
 #include <sys/msg.h>
+#include <stdio.h>
+#include <string.h>
 
-int msqid = msgget(key_t key, int msgflg);
-```
-
-**Parameters:**
-
-- `key`: IPC key
-- `msgflg`: Flags (same as semget - IPC_CREAT, IPC_EXCL, permissions)
-
-**Example:**
-
-```c
-int msqid = msgget(1234, IPC_CREAT | 0666);
-```
-
-### Message Structure
-
-```c
-struct msgbuf {
-    long mtype;        // Message type (must be positive)
-    char mtext[...];   // Message data
-};
-```
-
-**Important:**
-
-- First field must be `long mtype`
-- Can have arbitrary data after mtype
-- Total size in bytes used for limits
-
-### Sending Messages
-
-```c
-int result = msgsnd(int msqid, const void *msgp, size_t msgsz, int msgflg);
-```
-
-**Parameters:**
-
-- `msqid`: Message queue ID
-- `msgp`: Pointer to message structure
-- `msgsz`: Size of mtext portion (NOT including mtype)
-- `msgflg`: Flags
-  - `IPC_NOWAIT` - Non-blocking (return EAGAIN if queue full)
-
-**Returns:**
-
-- 0 on success
-- -1 on error
-
-#### Example: Send
-
-```c
-struct msgbuf msg = {
-    .mtype = 1,
-    .mtext = "Hello, World!"
+struct msg {
+    long mtype;           // Message type (required!)
+    char command[100];    // Message data
 };
 
-int msglen = strlen(msg.mtext) + 1;
-if (msgsnd(msqid, &msg, msglen, 0) < 0) {
-    perror("msgsnd");
-    exit(1);
+int main(void)
+{
+    // Create message queue
+    int msqid = msgget(1111, IPC_CREAT | 0666);
+    
+    // Send commands
+    struct msg cmd;
+    
+    cmd.mtype = 1;  // Command type
+    strcpy(cmd.command, "START");
+    msgsnd(msqid, &cmd, strlen(cmd.command) + 1, 0);
+    printf("Sent: START\n");
+    
+    sleep(2);
+    
+    cmd.mtype = 1;
+    strcpy(cmd.command, "STOP");
+    msgsnd(msqid, &cmd, strlen(cmd.command) + 1, 0);
+    printf("Sent: STOP\n");
+    
+    return 0;
 }
 ```
 
-### Receiving Messages
-
 ```c
-ssize_t n = msgrcv(int msqid, void *msgp, size_t msgsz, long msgtyp, int msgflg);
+// File: worker.c
+#include <sys/msg.h>
+#include <stdio.h>
+
+struct msg {
+    long mtype;
+    char command[100];
+};
+
+int main(void)
+{
+    int msqid = msgget(1111, 0);  // Get existing queue
+    
+    struct msg cmd;
+    
+    // Receive commands
+    while (1) {
+        msgrcv(msqid, &cmd, sizeof(cmd.command), 1, 0);
+        printf("Worker received: %s\n", cmd.command);
+        
+        if (strcmp(cmd.command, "STOP") == 0) {
+            break;
+        }
+    }
+    
+    // Clean up
+    msgctl(msqid, IPC_RMID, NULL);
+    return 0;
+}
 ```
 
-**Parameters:**
+### Example 2: Job Queue with Priorities
 
-- `msqid`: Message queue ID
-- `msgp`: Buffer to receive message
-- `msgsz`: Maximum size of mtext to receive
-- `msgtyp`: Message type selection
-  - `0`: Receive any message
-  - `> 0`: Receive messages with mtype == msgtyp
-  - `< 0`: Receive message with lowest mtype <= abs(msgtyp)
-- `msgflg`: Flags
-  - `IPC_NOWAIT` - Non-blocking
+**Problem:** Multiple clients submit jobs. Some are high-priority, some are low-priority.
+
+```c
+// File: job_server.c
+#include <sys/msg.h>
+#include <stdio.h>
+#include <string.h>
+
+struct job_msg {
+    long mtype;      // 1=high priority, 2=low priority
+    int job_id;
+    char data[256];
+};
+
+int main(void)
+{
+    int msqid = msgget(2222, IPC_CREAT | 0666);
+    
+    struct job_msg job;
+    
+    while (1) {
+        // Receive high-priority jobs first
+        if (msgrcv(msqid, &job, sizeof(job) - sizeof(long), 1, IPC_NOWAIT) > 0) {
+            printf("[HIGH] Processing job %d: %s\n", job.job_id, job.data);
+        }
+        // Then low-priority
+        else if (msgrcv(msqid, &job, sizeof(job) - sizeof(long), 2, IPC_NOWAIT) > 0) {
+            printf("[LOW]  Processing job %d: %s\n", job.job_id, job.data);
+        }
+        else {
+            sleep(1);  // No jobs, wait
+        }
+    }
+    
+    return 0;
+}
+```
+
+```c
+// File: client.c
+#include <sys/msg.h>
+#include <stdio.h>
+#include <string.h>
+
+struct job_msg {
+    long mtype;
+    int job_id;
+    char data[256];
+};
+
+int main(int argc, char *argv[])
+{
+    int msqid = msgget(2222, 0);
+    
+    struct job_msg job;
+    job.mtype = (argc > 1 && strcmp(argv[1], "high") == 0) ? 1 : 2;
+    job.job_id = getpid();
+    sprintf(job.data, "Task from process %d", getpid());
+    
+    msgsnd(msqid, &job, sizeof(job) - sizeof(long), 0);
+    printf("Submitted %s priority job %d\n",
+           job.mtype == 1 ? "HIGH" : "LOW", job.job_id);
+    
+    return 0;
+}
+```
+
+### Message Queue API Summary
+
+```c
+// Create/get message queue
+int msqid = msgget(key_t key, int msgflg);
+
+// Message structure (user-defined, but must start with mtype)
+struct msgbuf {
+    long mtype;        // Message type (MUST BE FIRST, > 0)
+    char mtext[...];   // Your data
+};
+
+// Send message
+int msgsnd(int msqid, const void *msgp, size_t msgsz, int msgflg);
+// msgsz = size of mtext (NOT including mtype)
+// msgflg: 0 or IPC_NOWAIT
+
+// Receive message
+ssize_t msgrcv(int msqid, void *msgp, size_t msgsz, long msgtyp, int msgflg);
+// msgtyp: 0=any, >0=specific type, <0=any type <= abs(msgtyp)
+// msgflg: 0 or IPC_NOWAIT
+
+// Control
+int msgctl(int msqid, int cmd, struct msqid_ds *buf);
+// cmd: IPC_RMID (remove), IPC_STAT, IPC_SET
+```
+
+## 3. Shared Memory - "Shared Whiteboard"
+
+### What is Shared Memory?
+
+Shared memory lets processes **directly access the same physical RAM**. It's the fastest IPC mechanism because no copying is involved.
+
+**Analogy:** Instead of sending letters (message queue), you and your friend write on the same whiteboard.
+
+**Trade-off:** Fast, but requires manual synchronization (use semaphores for locking!).
+
+### How It Works
+
+```text
+Process A                          Process B
+┌──────────────────┐              ┌──────────────────┐
+│ Virtual Memory   │              │ Virtual Memory   │
+│ 0x40000000       │              │ 0x50000000       │
+│   │              │              │   │              │
+│   ↓              │              │   ↓              │
+│ [shared region]  │              │ [shared region]  │
+└───────┬──────────┘              └───────┬──────────┘
+        │                                  │
+        └──────────┬───────────────────────┘
+                   ↓
+         ┌─────────────────┐
+         │  Physical RAM   │
+         │  (same pages)   │
+         └─────────────────┘
+```
+
+Both processes map the same physical memory into their address spaces (at potentially different virtual addresses).
+
+### Example 1: Producer-Consumer with Shared Memory
+
+```c
+// File: shm_producer.c
+#include <sys/shm.h>
+#include <sys/sem.h>
+#include <stdio.h>
+#include <string.h>
+
+struct shared_data {
+    int count;
+    char buffer[1024];
+};
+
+int main(void)
+{
+    // Create shared memory segment
+    int shmid = shmget(3333, sizeof(struct shared_data), IPC_CREAT | 0666);
+    
+    // Attach to our address space
+    struct shared_data *data = shmat(shmid, NULL, 0);
+    
+    // Create mutex semaphore
+    int semid = semget(4444, 1, IPC_CREAT | 0666);
+    union semun { int val; } arg;
+    arg.val = 1;
+    semctl(semid, 0, SETVAL, arg);
+    
+    // Produce data
+    for (int i = 0; i < 10; i++) {
+        // Lock
+        struct sembuf lock = {0, -1, 0};
+        semop(semid, &lock, 1);
+        
+        // Write to shared memory
+        data->count = i;
+        sprintf(data->buffer, "Item %d", i);
+        printf("Produced: %s\n", data->buffer);
+        
+        // Unlock
+        struct sembuf unlock = {0, 1, 0};
+        semop(semid, &unlock, 1);
+        
+        sleep(1);
+    }
+    
+    // Detach
+    shmdt(data);
+    return 0;
+}
+```
+
+```c
+// File: shm_consumer.c
+#include <sys/shm.h>
+#include <sys/sem.h>
+#include <stdio.h>
+
+struct shared_data {
+    int count;
+    char buffer[1024];
+};
+
+int main(void)
+{
+    // Get existing shared memory
+    int shmid = shmget(3333, sizeof(struct shared_data), 0);
+    struct shared_data *data = shmat(shmid, NULL, 0);
+    
+    // Get existing semaphore
+    int semid = semget(4444, 1, 0);
+    
+    int last_count = -1;
+    
+    // Consume data
+    while (1) {
+        // Lock
+        struct sembuf lock = {0, -1, 0};
+        semop(semid, &lock, 1);
+        
+        // Read from shared memory
+        if (data->count != last_count) {
+            printf("Consumed: %s\n", data->buffer);
+            last_count = data->count;
+        }
+        
+        // Unlock
+        struct sembuf unlock = {0, 1, 0};
+        semop(semid, &unlock, 1);
+        
+        if (last_count >= 9) break;
+        
+        usleep(100000);  // 100ms
+    }
+    
+    // Clean up
+    shmdt(data);
+    shmctl(shmid, IPC_RMID, NULL);
+    semctl(semid, 0, IPC_RMID);
+    
+    return 0;
+}
+```
+
+### Example 2: Large Data Transfer
+
+**Problem:** Process A generates 1MB of data that Process B needs to analyze.
+
+```c
+// File: data_generator.c
+#include <sys/shm.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+#define DATA_SIZE (1024 * 1024)  // 1MB
+
+int main(void)
+{
+    // Create 1MB shared memory
+    int shmid = shmget(5555, DATA_SIZE, IPC_CREAT | 0666);
+    char *data = shmat(shmid, NULL, 0);
+    
+    // Generate data
+    printf("Generating 1MB of data...\n");
+    for (int i = 0; i < DATA_SIZE; i++) {
+        data[i] = rand() % 256;
+    }
+    printf("Data ready in shared memory!\n");
+    
+    // Don't detach - keep it alive
+    pause();  // Wait for signal
+    
+    return 0;
+}
+```
+
+```c
+// File: data_analyzer.c
+#include <sys/shm.h>
+#include <stdio.h>
+
+#define DATA_SIZE (1024 * 1024)
+
+int main(void)
+{
+    // Attach to existing shared memory
+    int shmid = shmget(5555, DATA_SIZE, 0);
+    char *data = shmat(shmid, NULL, 0);
+    
+    // Analyze data (compute average)
+    long sum = 0;
+    for (int i = 0; i < DATA_SIZE; i++) {
+        sum += (unsigned char)data[i];
+    }
+    
+    printf("Average value: %.2f\n", (double)sum / DATA_SIZE);
+    
+    shmdt(data);
+    return 0;
+}
+```
+
+**Why use shared memory here?**
+- **No copying** - 1MB stays in one place
+- **Fast** - Direct memory access
+- Alternative (message queue) would copy 1MB twice (send + receive)
+
+### Shared Memory API Summary
+
+```c
+// Create/get shared memory segment
+int shmid = shmget(key_t key, size_t size, int shmflg);
+// size: bytes to allocate
+// shmflg: IPC_CREAT | 0666
+
+// Attach to address space
+void *shmat(int shmid, const void *shmaddr, int shmflg);
+// shmaddr: NULL = kernel chooses address
+// shmflg: SHM_RDONLY or 0
+// Returns: pointer to shared memory
+
+// Detach from address space
+int shmdt(const void *shmaddr);
+
+// Control
+int shmctl(int shmid, int cmd, struct shmid_ds *buf);
+// cmd: IPC_RMID (remove), IPC_STAT, IPC_SET
+```
+
+## Choosing the Right IPC Mechanism
+
+```text
+┌────────────────────┬──────────────┬───────────────┬─────────────┐
+│ Need               │ Semaphore    │ Message Queue │ Shared Mem  │
+├────────────────────┼──────────────┼───────────────┼─────────────┤
+│ Synchronization    │ ✓ Perfect    │ ✗ No          │ ✗ No        │
+│ Small messages     │ ✗ No         │ ✓ Good        │ △ Overkill  │
+│ Large data (>4KB)  │ ✗ No         │ △ Slow (copy) │ ✓ Perfect   │
+│ Event notification │ ✓ Yes        │ ✓ Yes         │ ✗ No        │
+│ Atomic ops         │ ✓ Yes        │ ✗ No          │ ✗ Manual    │
+│ FIFO ordering      │ ✗ No         │ ✓ Yes         │ ✗ Manual    │
+│ Persistence        │ ✓ Yes        │ ✓ Yes         │ ✓ Yes       │
+└────────────────────┴──────────────┴───────────────┴─────────────┘
+```
+
+**General guidelines:**
+1. **Synchronization** → Semaphores
+2. **Commands/events** → Message queues
+3. **Large data** → Shared memory (+ semaphores for locking)
+
+## Common Patterns
+
+### Pattern 1: Multi-Reader Single-Writer
+
+```c
+// Multiple processes read, one writes
+int readers = 0;
+sem_wait(&mutex);
+readers++;
+if (readers == 1) sem_wait(&write_lock);  // First reader locks writers
+sem_post(&mutex);
+
+// Read data
+
+sem_wait(&mutex);
+readers--;
+if (readers == 0) sem_post(&write_lock);  // Last reader unlocks writers
+sem_post(&mutex);
+```
+
+### Pattern 2: Ring Buffer in Shared Memory
+
+```c
+struct ring_buffer {
+    int head, tail;
+    char data[BUFFER_SIZE];
+};
+
+// Producer
+shm->data[shm->head] = item;
+shm->head = (shm->head + 1) % BUFFER_SIZE;
+
+// Consumer
+item = shm->data[shm->tail];
+shm->tail = (shm->tail + 1) % BUFFER_SIZE;
+```
+
+## Debugging IPC
+
+```bash
+# List all IPC objects
+ipcs
+
+# Remove specific semaphore
+ipcrm -s <semid>
+
+# Remove specific message queue
+ipcrm -q <msqid>
+
+# Remove specific shared memory
+ipcrm -m <shmid>
+
+# Remove all IPC objects for user
+ipcrm -a
+```
+
+## Further Reading
+
+- [[System Calls]] - IPC system calls (semget, msgget, shmget, etc.)
+- [[Kernel]] - How kernel implements IPC
+- [[Userspace Programs]] - Using IPC in programs
+
+---
+
+**Key takeaway:** IPC is about communication and synchronization. Choose the mechanism that fits your problem: semaphores for locking, message queues for commands, shared memory for large data!
   - `MSG_EXCEPT` - Receive any except type msgtyp
 
 **Returns:**
