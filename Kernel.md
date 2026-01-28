@@ -1,203 +1,673 @@
-# Kernel Architecture
+# Understanding the Kernel
 
-This page covers the MentOS kernel architecture, core components, and internal structures.
+This page teaches you how the MentOS kernel works - the **brain of the operating system**.
 
-## Overview
+## What is a Kernel?
 
-The MentOS kernel is organized in a modular architecture with clear separation of concerns:
+The kernel is the core program that:
 
-- **Process Management** - Task scheduling, context switching, process lifecycle
-- **Memory Management** - Paging, physical allocators (buddy system, slab), virtual memory
-- **File System** - Virtual File System (VFS) layer, EXT2 filesystem support
-- **I/O Management** - Device drivers, interrupt handling, device control
-- **IPC** - Inter-Process Communication (semaphores, message queues, shared memory)
-- **Hardware Interface** - Boot sequences, CPU descriptor tables, interrupts
+1. **Controls the hardware** - CPU, RAM, disk, keyboard, screen
+2. **Manages resources** - Decides which program gets CPU time, memory, disk space
+3. **Provides services** - File reading, process creation, network communication
+4. **Enforces security** - Prevents programs from interfering with each other
 
-## Directory Structure
+Think of it as the **traffic controller** of your computer:
+- Multiple programs want CPU time → kernel schedules them
+- Multiple programs need memory → kernel allocates RAM
+- Programs want to read files → kernel accesses the disk
+
+The kernel runs in **ring 0** (privileged mode) while your programs run in **ring 3** (restricted mode). Programs must ASK the kernel for help through **system calls**.
+
+## The Big Picture
+
+```text
+┌──────────────────────────────────────────────────────┐
+│               User Programs (ring 3)                  │
+│  shell, ls, cat, editor, games, etc.                 │
+└─────────────────┬────────────────────────────────────┘
+                  │ System Calls (INT 0x80)
+┌─────────────────┴────────────────────────────────────┐
+│                   Kernel (ring 0)                     │
+│                                                       │
+│  ┌───────────────┐  ┌──────────────┐  ┌───────────┐ │
+│  │   Process     │  │    Memory    │  │   File    │ │
+│  │  Management   │  │  Management  │  │  System   │ │
+│  │               │  │              │  │           │ │
+│  │ • Scheduler   │  │ • Paging     │  │ • VFS     │ │
+│  │ • fork/exec   │  │ • Allocators │  │ • EXT2    │ │
+│  │ • Signals     │  │ • Heap mgmt  │  │ • ProcFS  │ │
+│  └───────────────┘  └──────────────┘  └───────────┘ │
+│                                                       │
+│  ┌───────────────┐  ┌──────────────┐  ┌───────────┐ │
+│  │   Drivers     │  │  Interrupts  │  │    IPC    │ │
+│  │               │  │              │  │           │ │
+│  │ • Keyboard    │  │ • Timer      │  │ • Pipes   │ │
+│  │ • Disk (ATA)  │  │ • Syscalls   │  │ • Signals │ │
+│  │ • Video (VGA) │  │ • Exceptions │  │ • Sockets │ │
+│  └───────────────┘  └──────────────┘  └───────────┘ │
+└─────────────────┬────────────────────────────────────┘
+                  │
+┌─────────────────┴────────────────────────────────────┐
+│              Hardware (CPU, RAM, Disk, etc.)          │
+└───────────────────────────────────────────────────────┘
+```
+
+Each box solves a specific problem. Let's understand them one by one.
+
+## 1. Process Management - "Running Multiple Programs"
+
+**The Problem:** You have 1 CPU but want to run 10 programs simultaneously.
+
+**The Solution:** The kernel creates the **illusion** of multiple CPUs by rapidly switching between programs.
+
+###How It Works
+
+```text
+Timeline (every 10ms, timer interrupt fires):
+───────────────────────────────────────────────────>
+ Program A  │ Program B  │ Program A  │ Program C
+ running    │ running    │ running    │ running
+```
+
+The **scheduler** decides who runs next:
+
+1. Timer interrupt fires (10ms elapsed)
+2. Save current program's state (registers, stack pointer)
+3. Pick next program to run (based on priority/fairness)
+4. Load new program's state
+5. Resume execution
+
+This happens 100 times per second, so it feels seamless!
+
+### Key Data Structure: task_struct
+
+Every running program is represented by a `task_struct`:
+
+```c
+struct task_struct {
+    pid_t pid;                      // Process ID (unique number)
+    char name[256];                 // Program name
+    
+    // CPU state
+    uint32_t esp;                   // Stack pointer
+    uint32_t eip;                   // Instruction pointer (where to resume)
+    uint32_t eflags;                // CPU flags
+    
+    // Memory
+    struct mm_struct *mm;           // Memory maps (page tables)
+    
+    // Scheduling
+    uint32_t state;                 // RUNNING, READY, BLOCKED, ZOMBIE
+    int priority;                   // Higher = more CPU time
+    uint32_t vruntime;              // Virtual runtime (for CFS scheduler)
+    
+    // Family tree
+    struct task_struct *parent;     // Who created this process (fork)
+    struct list_head children;      // Child processes
+    
+    // Files
+    struct file *fd_list[MAX_FD];   // Open files (0=stdin, 1=stdout, 2=stderr, 3+)
+    
+    // Signals
+    sighandler_t signals[NSIG];     // Signal handlers
+};
+```
+
+**Real-world analogy:** Think of `task_struct` as a "snapshot" of a program. The kernel can freeze any program, save its snapshot, load another program's snapshot, and resume it - like saving your game progress!
+
+### Scheduling Algorithms
+
+MentOS supports multiple scheduling algorithms (configurable at build time):
+
+**1. Round-Robin (RR)** - Default, simple fairness
+```text
+Queue: [A, B, C]
+→ Run A for 10ms
+→ Run B for 10ms
+→ Run C for 10ms
+→ Repeat
+```
+
+**2. Completely Fair Scheduler (CFS)** - Linux-inspired
+```text
+Track "virtual runtime" for each process:
+  A: 100ms
+  B: 150ms  ← runs more recently
+  C: 80ms   ← runs longest ago
+
+→ Pick process with lowest vruntime (C)
+```
+
+**3. Priority-based** - Higher priority = more CPU
+```text
+Priority queue:
+  High priority (20): [Process A]
+  Medium priority (10): [Process B, Process C]
+  Low priority (0): [Process D]
+
+→ Always run highest priority first
+```
+
+See [[Scheduling]] for details on each algorithm.
+
+### Creating Processes: fork()
+
+The `fork()` syscall creates a new process:
+
+```c
+// User program:
+pid_t pid = fork();
+if (pid == 0) {
+    // Child process
+    printf("I'm the child!\n");
+} else {
+    // Parent process
+    printf("I created child PID %d\n", pid);
+}
+```
+
+**What happens in the kernel:**
+
+```c
+// kernel/src/process/fork.c
+pid_t sys_fork(void)
+{
+    task_struct *parent = current;      // Current running process
+    task_struct *child  = kmalloc(...);  // Allocate new task_struct
+    
+    // Copy parent's data
+    child->pid = next_pid++;
+    child->parent = parent;
+    memcpy(child->mm, parent->mm);      // Copy memory maps (with COW)
+    copy_file_descriptors(child, parent);
+    
+    // Add to scheduler
+    scheduler_add_task(child);
+    
+    return child->pid;  // Return child PID to parent
+                        // Return 0 to child
+}
+```
+
+**Key trick:** Copy-on-Write (COW)
+- Child shares parent's memory pages
+- Pages marked "read-only"  
+- If either writes, kernel copies the page first
+- This makes fork() fast!
+
+## 2. Memory Management - "Giving Each Program Its Own Space"
+
+**The Problem:** Multiple programs running, but they all need memory. How do we prevent them from overwriting each other?
+
+**The Solution:** **Virtual memory** - each program thinks it has the entire address space (0x00000000 - 0xBFFFFFFF) to itself!
+
+### How Paging Works
+
+```text
+Program A thinks:                Program B thinks:
+0x00000000: My code             0x00000000: My code
+0x10000000: My heap             0x10000000: My heap
+0xBFFFFFFF: My stack            0xBFFFFFFF: My stack
+
+But in PHYSICAL RAM:
+0x00100000: Actually Program A's code
+0x00200000: Actually Program B's code
+0x00300000: Actually Program A's heap
+0x00400000: Actually Program B's heap
+```
+
+The CPU's **Memory Management Unit (MMU)** translates virtual addresses to physical addresses using **page tables**.
+
+### Page Tables
+
+```text
+Virtual Address: 0x12345678
+     │
+     ├─ Top 10 bits (0x048): Index into Page Directory
+     │       │
+     │       └──> Page Directory[0x048] → Points to Page Table
+     │                  │
+     ├─ Next 10 bits (0x0D1): Index into Page Table
+     │       │
+     │       └──> Page Table[0x0D1] → Physical Page Frame (0x00400)
+     │
+     └─ Bottom 12 bits (0x678): Offset within page
+             │
+             └──> Physical Address: (0x00400 × 4096) + 0x678 = 0x00400678
+```
+
+**Data structures:**
+
+```c
+// Page directory (one per process)
+struct page_directory {
+    page_dir_entry_t entries[1024];  // Each points to a page table
+};
+
+// Page table (many per process)
+struct page_table {
+    page_table_entry_t pages[1024];  // Each points to a 4KB physical page
+};
+
+// Page table entry
+struct page_table_entry {
+    unsigned int present  : 1;   // Is page in RAM?
+    unsigned int rw       : 1;   // Read/write or read-only?
+    unsigned int user     : 1;   // User-accessible or kernel-only?
+    unsigned int frame    : 20;  // Physical page frame number
+};
+```
+
+### Memory Allocators
+
+The kernel has multiple memory allocators for different needs:
+
+**1. Buddy Allocator** - Allocates physical pages (4KB chunks)
+```text
+Free memory split into powers of 2:
+  Order 0: 4KB pages
+  Order 1: 8KB chunks (2 pages)
+  Order 2: 16KB chunks (4 pages)
+  ...
+  Order 10: 4MB chunks (1024 pages)
+
+Request 12KB?
+→ Split 16KB chunk into 8KB + 8KB
+→ Split 8KB into 4KB + 4KB
+→ Give 8KB + 4KB = 12KB
+```
+
+**2. Slab Allocator** - Caches common object sizes
+```text
+Frequently allocated objects (task_struct, file, inode):
+→ Pre-allocate a "slab" of these objects
+→ Allocation is just taking from cache (fast!)
+→ Deallocation returns to cache (no fragmentation)
+```
+
+**3. kmalloc/kfree** - Kernel's malloc
+```text
+kmalloc(1024) → Uses slab allocator for common sizes
+kmalloc(100000) → Uses buddy allocator for large chunks
+```
+
+## 3. File System - "Organizing Data on Disk"
+
+**The Problem:** The disk is just a giant array of bytes. How do we organize it into files and folders?
+
+**The Solution:** The **Virtual File System (VFS)** provides an abstraction layer. Programs use open/read/write, and VFS translates to the actual filesystem (EXT2, ProcFS, etc.).
+
+### VFS Architecture
+
+```text
+User Program:
+   fd = open("/home/user/file.txt", O_RDONLY);
+   read(fd, buffer, 100);
+        ↓
+   System Call (INT 0x80)
+        ↓
+VFS Layer:
+   vfs_open("/home/user/file.txt")
+   → Parse path: / → home → user → file.txt
+   → Find inode for "file.txt"
+   → Create vfs_file_t structure
+   → Return file descriptor (integer)
+        ↓
+EXT2 Filesystem Driver:
+   ext2_read(inode, buffer, offset, count)
+   → Read inode's block list
+   → Find physical disk blocks
+   → Call disk driver
+        ↓
+ATA Disk Driver:
+   ata_read_sectors(block_number, buffer)
+   → Send commands to disk controller
+   → Wait for disk to read data
+   → Copy data to buffer
+```
+
+### Key Data Structures
+
+**inode** - Represents a file's metadata:
+
+```c
+struct vfs_inode {
+    ino_t ino;              // Inode number (unique per filesystem)
+    mode_t mode;            // Type (file/directory/symlink) + permissions
+    uid_t uid;              // Owner
+    off_t size;             // File size in bytes
+    time_t mtime;           // Last modification time
+    uint32_t blocks[15];    // Pointers to data blocks on disk
+};
+```
+
+**dentry** - Directory entry (name → inode mapping):
+
+```c
+struct vfs_dentry {
+    char name[256];         // File name
+    vfs_inode_t *inode;     // Points to inode
+};
+```
+
+**file** - An open file instance:
+
+```c
+struct vfs_file {
+    vfs_inode_t *ino;       // Which file
+    unsigned long f_pos;    // Current read/write position
+    int f_flags;            // O_RDONLY, O_WRONLY, O_RDWR, O_APPEND
+};
+```
+
+See [[File Systems]] for complete details.
+
+## 4. Interrupt Handling - "Responding to Events"
+
+**The Problem:** Hardware needs to notify the CPU (keyboard pressed, disk finished reading, timer tick).
+
+**The Solution:** **Interrupts** - hardware signals that pause the CPU and run a handler function.
+
+### Types of Interrupts
+
+```text
+Hardware Interrupts (IRQs):
+  IRQ 0: Timer (fires every 10ms)
+  IRQ 1: Keyboard
+  IRQ 14/15: Disk (ATA)
+
+Software Interrupts:
+  INT 0x80: System calls
+
+CPU Exceptions:
+  0: Divide by zero
+  6: Invalid opcode
+  13: General protection fault
+  14: Page fault
+```
+
+### How Interrupts Work
+
+```text
+1. CPU executing normal code:
+   mov eax, [ebx]
+   add eax, 5
+   ← Timer interrupt fires (IRQ 0)
+
+2. CPU automatically:
+   • Pushes current state (EFLAGS, CS, EIP) onto stack
+   • Looks up handler in IDT (Interrupt Descriptor Table)
+   • Jumps to handler
+
+3. Handler runs:
+   void timer_handler(pt_regs_t *regs) {
+       tick_count++;
+       scheduler_tick();  // Maybe switch processes
+   }
+
+4. Handler returns (IRET instruction):
+   • Pops state from stack
+   • Resumes interrupted code
+```
+
+### Interrupt Descriptor Table (IDT)
+
+```c
+struct idt_entry {
+    uint16_t offset_low;    // Handler address (low 16 bits)
+    uint16_t selector;      // Code segment
+    uint8_t  zero;          // Reserved
+    uint8_t  type_attr;     // Gate type, DPL, present
+    uint16_t offset_high;   // Handler address (high 16 bits)
+};
+
+// 256 entries (0-255)
+idt_entry_t idt[256];
+```
+
+Setting up an interrupt handler:
+
+```c
+// kernel/src/descriptor_tables/idt.c
+void idt_install_handler(uint8_t num, void (*handler)(pt_regs_t *)) {
+    idt[num].offset_low  = (uint32_t)handler & 0xFFFF;
+    idt[num].offset_high = ((uint32_t)handler >> 16) & 0xFFFF;
+    idt[num].selector    = KERNEL_CODE_SEGMENT;
+    idt[num].type_attr   = 0x8E;  // Present, ring 0, interrupt gate
+}
+```
+
+## 5. Device Drivers - "Talking to Hardware"
+
+**The Problem:** Each hardware device has its own interface (registers, commands, protocols).
+
+**The Solution:** **Device drivers** - kernel modules that know how to talk to specific hardware.
+
+### Example: Keyboard Driver
+
+```c
+// kernel/src/drivers/keyboard.c
+
+void keyboard_init(void) {
+    // Install interrupt handler for IRQ 1
+    install_interrupt_handler(IRQ_KEYBOARD, keyboard_handler);
+    enable_irq(IRQ_KEYBOARD);
+}
+
+void keyboard_handler(pt_regs_t *regs) {
+    // Read scan code from keyboard controller
+    uint8_t scancode = inb(KEYBOARD_DATA_PORT);  // I/O port 0x60
+    
+    // Translate scancode to ASCII
+    char key = scancode_to_ascii(scancode);
+    
+    // Add to keyboard buffer
+    keyboard_buffer_push(key);
+}
+```
+
+### Example: Disk Driver (ATA)
+
+```c
+// kernel/src/drivers/ata.c
+
+void ata_read_sector(uint32_t lba, void *buffer) {
+    // Send LBA (Logical Block Address) to disk
+    outb(ATA_PORT_LBA_LOW, lba & 0xFF);
+    outb(ATA_PORT_LBA_MID, (lba >> 8) & 0xFF);
+    outb(ATA_PORT_LBA_HIGH, (lba >> 16) & 0xFF);
+    
+    // Send READ command
+    outb(ATA_PORT_COMMAND, ATA_CMD_READ);
+    
+    // Wait for disk ready
+    while (!(inb(ATA_PORT_STATUS) & ATA_STATUS_DRQ));
+    
+    // Read 512 bytes from data port
+    insw(ATA_PORT_DATA, buffer, 256);  // Read 256 words (512 bytes)
+}
+```
+
+## Kernel Initialization Sequence
+
+When the bootloader jumps to the kernel, here's what happens:
+
+```c
+// kernel/src/kernel.c
+void kmain(multiboot_info_t *mboot_info)
+{
+    // 1. Video
+    video_init();
+    printf("MentOS starting...\n");
+    
+    // 2. Descriptor tables
+    gdt_init();    // Global Descriptor Table (memory segments)
+    idt_init();    // Interrupt Descriptor Table
+    
+    // 3. Memory
+    paging_init(mboot_info);       // Enable virtual memory
+    buddy_init();                  // Physical page allocator
+    slab_init();                   // Object allocator
+    
+    // 4. Interrupts
+    pic_init();                    // Programmable Interrupt Controller
+    timer_init(100);               // Timer at 100 Hz
+    keyboard_init();               // Keyboard driver
+    
+    // 5. File system
+    vfs_init();                    // Virtual File System
+    ext2_init();                   // EXT2 driver
+    procfs_init();                 // /proc filesystem
+    
+    // 6. Mount root filesystem
+    vfs_mount("/", rootfs_image);
+    
+    // 7. Scheduler
+    scheduler_init();
+    
+    // 8. Create init process (PID 1)
+    task_struct *init = create_process("/bin/init");
+    scheduler_add_task(init);
+    
+    // 9. Enable interrupts
+    sti();
+    
+    // 10. Idle loop
+    while (1) {
+        hlt();  // Wait for interrupt
+    }
+}
+```
+
+## Key Kernel Concepts
+
+### 1. Kernel vs User Mode
+
+The x86 CPU has privilege levels (rings 0-3). MentOS uses:
+
+- **Ring 0** - Kernel mode (full access)
+- **Ring 3** - User mode (restricted)
+
+Switching happens on syscalls, interrupts, and exceptions.
+
+### 2. Preemptive Multitasking
+
+The timer interrupt **preempts** (forcibly pauses) the running program:
+
+```text
+Program A running
+    ↓
+Timer interrupt (10ms elapsed)
+    ↓
+Kernel scheduler picks Program B
+    ↓
+Program A is paused (saved state)
+Program B resumes
+```
+
+This prevents any program from hogging the CPU.
+
+### 3. Synchronization
+
+Multiple parts of the kernel might access shared data:
+
+```c
+// BAD: Race condition!
+if (free_list_head != NULL) {
+    // ← Interrupt here could corrupt free_list!
+    node = free_list_head;
+    free_list_head = node->next;
+}
+
+// GOOD: Use spinlock
+spinlock_lock(&free_list_lock);
+if (free_list_head != NULL) {
+    node = free_list_head;
+    free_list_head = node->next;
+}
+spinlock_unlock(&free_list_lock);
+```
+
+### 4. System Call Mechanism
+
+```c
+// User calls read():
+read(fd, buf, 100);
+
+// Libc wrapper:
+_syscall3(read, int, fd, void *, buf, size_t, count) {
+    eax = SYSCALL_NUMBER_READ;  // 3
+    ebx = fd;
+    ecx = buf;
+    edx = count;
+    INT 0x80;  // ← Switch to kernel mode
+    return eax;
+}
+
+// Kernel:
+void syscall_handler(pt_regs_t *regs) {
+    uint32_t syscall_num = regs->eax;
+    switch (syscall_num) {
+    case 3:  // read
+        regs->eax = sys_read(regs->ebx, regs->ecx, regs->edx);
+        break;
+    }
+}
+```
+
+## Exploring the Kernel Code
+
+**Start here:**
+
+1. **kernel/src/kernel.c** - `kmain()` function (initialization)
+2. **kernel/src/process/scheduler.c** - How processes are scheduled
+3. **kernel/src/mem/paging.c** - Virtual memory implementation
+4. **kernel/src/system/syscall.c** - System call dispatcher
+5. **kernel/src/drivers/** - Device drivers (keyboard, disk, etc.)
+
+**Key directories:**
 
 ```bash
 kernel/
-├── inc/                      # Header files
-│   ├── boot.h                # Boot information structures
-│   ├── crypt/                # Cryptographic functions
-│   ├── descriptor_tables/    # GDT, IDT, TSS definitions
-│   ├── devices/              # Device-specific code
-│   ├── drivers/              # Device driver headers (keyboard, ATA, RTC, video)
-│   ├── elf/                  # ELF binary format support
-│   ├── fs/                   # File system headers (VFS, EXT2, procfs)
-│   ├── hardware/             # Hardware abstraction (CPU, PIC, keyboard)
-│   ├── io/                   # I/O and debug functions
-│   ├── ipc/                  # Inter-Process Communication
-│   ├── kernel/               # Core kernel types
-│   ├── klib/                 # Kernel library (lists, hash maps, spinlocks)
-│   ├── mem/                  # Memory management (paging, allocators)
-│   ├── process/              # Process management (scheduler, process)
-│   ├── resource_tracing.h    # Resource leak detection
-│   ├── stack.S               # Startup assembly
-│   ├── system/               # System calls, panic, signals
-│   └── tests/                # Kernel test headers
 ├── src/
-│   ├── kernel.c              # Main kernel initialization
-│   ├── multiboot.c           # Multiboot compliance
-│   ├── resource_tracing.c    # Resource tracking implementation
-│   ├── stack.S               # x86 assembly startup code
-│   ├── crypt/                # Cryptographic implementations
-│   ├── descriptor_tables/    # GDT/IDT/TSS initialization
-│   ├── devices/              # Device abstractions
-│   ├── drivers/              # Device drivers
-│   ├── elf/                  # ELF loader implementation
-│   ├── fs/                   # File system implementations
-│   ├── hardware/             # Hardware interface
-│   ├── io/                   # Debugging and I/O
-│   ├── ipc/                  # IPC implementations
-│   ├── kernel/               # Core kernel functionality
-│   ├── klib/                 # Kernel library implementations
-│   ├── mem/                  # Memory management implementations
-│   ├── process/              # Process management implementations
-│   ├── system/               # System calls, exception handling
-│   └── tests/                # Kernel self-tests
-└── CMakeLists.txt            # Kernel build configuration
+│   ├── kernel.c           # Main kernel initialization
+│   ├── process/           # Process management and scheduling
+│   │   ├── scheduler.c    # CPU scheduling algorithms
+│   │   ├── fork.c         # Process creation
+│   │   └── wait.c         # Process synchronization
+│   ├── mem/               # Memory management
+│   │   ├── paging.c       # Virtual memory (page tables)
+│   │   ├── zone.c         # Physical memory zones
+│   │   └── slab.c         # Object allocator
+│   ├── fs/                # File systems
+│   │   ├── vfs.c          # Virtual File System
+│   │   ├── ext2.c         # EXT2 filesystem
+│   │   └── namei.c        # Path resolution
+│   ├── drivers/           # Device drivers
+│   │   ├── keyboard.c     # Keyboard driver
+│   │   ├── ata.c          # Disk driver
+│   │   └── video.c        # VGA text mode
+│   ├── system/            # System calls
+│   │   ├── syscall.c      # Syscall dispatcher
+│   │   └── signal.c       # Signal handling
+│   └── descriptor_tables/ # CPU tables
+│       ├── gdt.c          # Global Descriptor Table
+│       ├── idt.c          # Interrupt Descriptor Table
+│       └── isr.c          # Interrupt Service Routines
 ```
 
-## Core Components
+## Further Reading
 
-### Process Management
+- [[Architecture]] - Overall system structure
+- [[System Calls]] - How userspace talks to kernel
+- [[Scheduling]] - CPU scheduling algorithms explained
+- [[File Systems]] - VFS and EXT2 details
+- [[Userspace Programs]] - How programs use kernel services
+- [[Debugging]] - How to debug kernel code
 
-Located in `kernel/inc/process/` and `kernel/src/process/`
+---
 
-**Key Files:**
-
-- `process.h/process.c` - Process structure (task_struct), lifecycle
-- `scheduler.h/scheduler.c` - Scheduler implementation
-- `wait.h/wait.c` - Wait queues for synchronization
-
-**task_struct** - The process control block containing:
-
-- PID, parent PID, process group, session ID
-- CPU context (registers, stack pointers)
-- Memory management (page directory, memory maps)
-- File descriptors and open files
-- Signal handlers and pending signals
-- Scheduler parameters (priority, vruntime)
-- IPC resources (semaphores, message queues)
-- Resource usage tracking
-
-**Scheduler Options (selectable at build time):**
-
-- Round-Robin (RR) - Default, fair time-slicing
-- Priority-based - Static priority scheduling
-- Completely Fair Scheduler (CFS) - Linux-inspired virtual runtime
-- Earliest Deadline First (EDF) - Deadline-based
-- Rate Monotonic (RM) - Real-time periodic tasks
-- Augmented EDF (AEDF) - Extended deadline scheduling
-
-### Memory Management
-
-Located in `kernel/inc/mem/` and `kernel/src/mem/`
-
-**Paging System** (`paging.h/paging.c`):
-
-- Two-level paging (page directory + page tables)
-- 4KB page size
-- Separate page directory cache for efficient allocation
-- Page table entries with access control (present, R/W, user/supervisor, COW)
-
-**Physical Memory Allocators:**
-
-- **Buddy System** - Powers high-level allocation
-- **Slab Allocator** - Object caching for efficient allocation of common sizes
-- **Zone Allocator** - Memory zone management (DMA, normal, high)
-- **Cache Allocator** - Generic cache for frequently allocated objects
-
-**Virtual Memory:**
-
-- Virtual address space: 0x00000000 - 0xBFFFFFFF for user processes
-- Kernel space: 0xC0000000 - 0xFFFFFFFF
-- Memory mapping support (mmap/munmap)
-- Copy-on-Write (COW) for efficient fork()
-
-**Key Data Structures:**
-
-```c
-typedef struct page_directory {
-    page_dir_entry_t entries[MAX_PAGE_DIR_ENTRIES];  // 1024 entries
-} page_directory_t;
-
-typedef struct page_table {
-    page_table_entry_t pages[MAX_PAGE_TABLE_ENTRIES];  // 1024 entries
-} page_table_t;
-
-typedef struct vm_area {
-    unsigned long vm_start;      // Region start address
-    unsigned long vm_end;        // Region end address
-    int vm_flags;                // Access flags (R/W/X)
-    vfs_file_t *vm_file;         // Associated file
-} vm_area_t;
-```
-
-### File System
-
-Located in `kernel/inc/fs/` and `kernel/src/fs/`
-
-**Virtual File System (VFS):**
-
-- Abstraction layer supporting multiple filesystem types
-- Superblock-based mounting
-- File operations through file descriptor table
-
-**Supported Filesystems:**
-
-- **EXT2** - Primary persistent filesystem
-- **ProcFS** - Virtual filesystem for /proc with process information
-- **Pipes** - Named and unnamed pipes for IPC
-
-**Key Operations:**
-
-- Open/close files
-- Read/write operations
-- Directory listing (getdents)
-- File metadata (stat, fstat)
-- Name resolution (namei)
-- File control (fcntl, ioctl)
-
-**Key Data Structures:**
-
-```c
-typedef struct vfs_file {
-    vfs_inode_t *ino;           // Associated inode
-    vfs_dentry_t *dentry;       // Directory entry
-    unsigned long f_pos;        // Current position
-    int f_flags;                // Open flags
-    mode_t f_mode;              // Permissions
-} vfs_file_t;
-
-typedef struct super_block {
-    vfs_file_t *root;           // Root directory
-    file_system_type_t *s_type; // Filesystem type
-    void *s_fs_info;            // Filesystem-specific data
-} super_block_t;
-```
-
-### Interrupt and Exception Handling
-
-Located in `kernel/inc/descriptor_tables/` and `kernel/src/descriptor_tables/`
-
-**Hardware Components:**
-
-- **GDT** (Global Descriptor Table) - CPU privilege levels, memory segments
-- **IDT** (Interrupt Descriptor Table) - Interrupt and exception handlers
-- **TSS** (Task State Segment) - CPU context for privilege level switches
-
-**Interrupt Types:**
-
-- Hardware interrupts (IRQ 0-15) - Timer, keyboard, ATA disk
-- Software exceptions (0-19) - Faults, traps, aborts
-- System calls (INT 0x80) - User-to-kernel transitions
-
-**Interrupt Handler Pattern:**
-
-```c
-// Assembly entry point
+**Key takeaway:** The kernel is not magic - it's code that manages hardware and provides services. Start with one subsystem (e.g., scheduler) and trace through how it works!
 .extern isr_handler
 .extern irq_handler
 
@@ -377,50 +847,15 @@ void page_fault_handler(pt_regs_t *regs) {
 ```
 
 ## Key Design Patterns
-
-**Spinlocks** - For kernel data structure synchronization:
-
-```c
-spinlock_t lock;
-spin_lock(&lock);
-// Critical section
-spin_unlock(&lock);
-```
-
-**Memory Caches** - For efficient object allocation:
-
-```c
-kmem_cache_t *cache = kmem_cache_create("name", size, ...);
-void *obj = kmem_cache_alloc(cache);
-kmem_cache_free(cache, obj);
-```
-
-**Lists** - For kernel collections:
-
-```c
-typedef struct list_head {
-    struct list_head *prev, *next;
-} list_head_t;
-// Useful for process queues, file descriptors, etc.
-```
-
-## Build Configuration
-
-The kernel supports several CMake options to customize behavior:
-
-```bash
-cmake .. -DCONFIG_SCHEDULER=CFS          # Scheduler algorithm
-cmake .. -DKEYBOARD_LAYOUT=IT            # Keyboard layout
-cmake .. -DENABLE_KERNEL_LOGGING=ON      # Debug logging
-cmake .. -DENABLE_TRACE_MALLOC=ON        # Memory tracing
-```
-
-See [Building MentOS](Building-MentOS.md) for complete build options.
-
 ## Further Reading
 
-- [Architecture](Architecture.md) - Overall project structure
-- [System Calls](System-Calls.md) - Complete syscall reference
-- [IPC](IPC.md) - Inter-Process Communication details
-- [Filesystem](Filesystem.md) - Virtual filesystem and storage
-- [Debugging](Debugging.md) - Kernel debugging techniques
+- [[Architecture]] - Overall system structure
+- [[System Calls]] - How userspace talks to kernel
+- [[Scheduling]] - CPU scheduling algorithms explained
+- [[File Systems]] - VFS and EXT2 details
+- [[Userspace Programs]] - How programs use kernel services
+- [[Debugging]] - How to debug kernel code
+
+---
+
+**Key takeaway:** The kernel is not magic - it's code that manages hardware and provides services. Start with one subsystem (e.g., scheduler) and trace through how it works!
