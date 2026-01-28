@@ -436,4 +436,4 @@ To add your own scheduler:
 
 ---
 
-**Previous**: [[Features]] | **Next**: [[Contributing]] →
+**Previous**: [[Debugging]] | **Next**: [[Contributing]] →
