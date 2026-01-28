@@ -17,7 +17,7 @@ This launches QEMU with the bootloader.bin and filesystem.
 
 When MentOS boots, you'll see a login prompt:
 
-```
+```bash
 MentOS login:
 ```
 
@@ -121,6 +121,7 @@ make qemu-grub
 ```
 
 This:
+
 1. Builds `bootloader.bin`
 2. Creates `iso/boot/grub/grub.cfg`
 3. Generates `cdrom.iso` with GRUB
@@ -168,14 +169,17 @@ kill <pid>
 ### Create Bootable USB
 
 1. Build the ISO:
+
    ```bash
    make qemu-grub  # Generates cdrom.iso
    ```
 
 2. Write to USB:
+
    ```bash
    sudo dd if=build/cdrom.iso of=/dev/sdX bs=4M status=progress
    ```
+
    Replace `/dev/sdX` with your USB device (check with `lsblk`).
 
 3. Boot from USB on target machine
@@ -238,6 +242,7 @@ make qemu-test
 ```
 
 This boots MentOS with `runtests` as the init process, which:
+
 1. Executes all tests in `/bin/tests/`
 2. Reports pass/fail results
 3. Exits when complete
