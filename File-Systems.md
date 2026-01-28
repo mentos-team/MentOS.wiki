@@ -1,5 +1,3 @@
-# File Systems in MentOS
-
 This page teaches you how MentOS manages files and directories on disk.
 
 **Important:** All code references point to the actual MentOS source code. Explore these files in `kernel/src/fs/` and `kernel/inc/fs/` to understand how MentOS implements file systems.
