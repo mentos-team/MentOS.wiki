@@ -60,9 +60,9 @@ Parts of MentOS are inherited or inspired by [DreamOS](https://github.com/dreamo
 
 **Want to dive deep?** Check out:
 
-- [[Kernel]] - Understand kernel internals
-- [[Memory Management]] - Paging, buddy system, slab allocation
-- [[Process Management]] - Scheduler and process structures
+- [[Kernel]] - Core kernel components (memory, processes, drivers)
+- [[System Calls]] - How userspace talks to the kernel
+- [[Scheduling]] - CPU scheduling algorithms explained
 - [[File Systems]] - VFS and EXT2 implementation
 
 ## 🤝 Contributing
@@ -83,8 +83,7 @@ See [[Features]] for a complete list of implemented and planned features.
 Having issues? Check:
 
 - [[Debugging]] - Common debugging techniques
-- [[FAQ]] - Frequently asked questions
-- [GitHub Issues](https://github.com/mentos-team/MentOS/issues) - Report bugs
+- [GitHub Issues](https://github.com/mentos-team/MentOS/issues) - Report bugs or ask questions
 
 ## 📬 Contact
 
