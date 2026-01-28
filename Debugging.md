@@ -210,7 +210,7 @@ void myfs_init(void)
 
 Kernel logs appear in the terminal where you ran `make qemu`:
 
-```
+```bash
 [BOOT  ] Bootloader starting...
 [KERN  ] Kernel initialized
 [MEM   ] Memory: 128MB
@@ -286,7 +286,7 @@ This adds logging to all `kmalloc()`, `kfree()`, and page allocation calls.
 
 Look for allocation/free imbalances in kernel logs:
 
-```
+```bash
 [MEM] kmalloc(256) = 0xC0100000
 [MEM] kfree(0xC0100000)
 ```
@@ -297,18 +297,20 @@ Unmatched `kmalloc` = memory leak.
 
 When a page fault occurs, kernel logs:
 
-```
+```bash
 [PAGE FAULT] addr=0x12345678, error=0x02
   EIP: 0xC0001234
   CR2: 0x12345678
 ```
 
 **Error code bits**:
+
 - Bit 0: Page present (0 = not present, 1 = protection fault)
 - Bit 1: Write operation (0 = read, 1 = write)
 - Bit 2: User mode (0 = kernel, 1 = user)
 
 Common causes:
+
 - **Not present + kernel**: Accessing unmapped memory
 - **Not present + user**: Accessing kernel memory from userspace
 - **Protection + user**: Writing to read-only memory
@@ -319,7 +321,7 @@ Common causes:
 
 When kernel panics:
 
-```
+```bash
 KERNEL PANIC: Unable to mount root fs
   EIP: 0xC0001234
   EAX: 0x00000000  EBX: 0xC0100000
@@ -330,17 +332,21 @@ KERNEL PANIC: Unable to mount root fs
 
 1. Note EIP (instruction pointer)
 2. Use `objdump` to find function:
+
    ```bash
    objdump -d build/mentos/kernel.bin | grep C0001234
    ```
+
 3. Check call trace for root cause
 
 ### Triple Fault (QEMU Resets)
 
 If QEMU keeps rebooting:
+
 - CPU exception during critical operation
 - Usually GDT, IDT, or paging issue
 - Enable GDB and break early:
+
   ```gdb
   (gdb) break boot_main
   (gdb) continue
@@ -354,6 +360,7 @@ If QEMU keeps rebooting:
 **Cause**: Program not in filesystem image
 
 **Solution**:
+
 ```bash
 make filesystem
 make qemu
@@ -370,6 +377,7 @@ make qemu
 **Symptoms**: MentOS hangs, no response
 
 **Debug**:
+
 ```gdb
 # Connect with GDB
 (gdb) Ctrl+C              # Interrupt
@@ -382,6 +390,7 @@ make qemu
 **Cause**: Syscall failed, check errno
 
 **Debug**:
+
 ```c
 #include <errno.h>
 
@@ -396,14 +405,18 @@ if (fd < 0) {
 **Cause**: Invalid memory access
 
 **Debug**:
+
 1. Use GDB:
+
    ```gdb
    (gdb) break main
    (gdb) continue
    (gdb) step
    ```
+
 2. Check pointers before dereferencing
 3. Add assertions:
+
    ```c
    assert(ptr != NULL);
    ```
