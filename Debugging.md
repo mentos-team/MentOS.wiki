@@ -1,0 +1,488 @@
+# Debugging
+
+Debugging techniques for MentOS kernel and userspace programs.
+
+## GDB Debugging
+
+### Quick Start
+
+```bash
+# Terminal 1: Start QEMU with GDB server
+cd build
+make qemu-gdb
+
+# Terminal 2: Connect with GDB
+gdb --quiet --command=gdb.run
+```
+
+Or use cgdb (recommended):
+
+```bash
+cgdb --quiet --command=gdb.run
+```
+
+### Setup
+
+First, generate the `.gdbinit` file (only needed once or after rebuild):
+
+```bash
+cd build
+make gdbinit
+```
+
+This creates a GDB initialization file that tells GDB where to find symbol information for all binaries.
+
+### Debugging Session
+
+When you start GDB, MentOS is paused at the bootloader entry. You'll see two breakpoints:
+
+**Breakpoint 1**: Bootloader entry (`boot_main`)
+
+```gdb
+(gdb) continue
+```
+
+MentOS will run until it hits the first breakpoint in the bootloader.
+
+**Breakpoint 2**: Kernel entry (`kmain`)
+
+```gdb
+(gdb) continue
+```
+
+MentOS will continue to the kernel's main function.
+
+### Common GDB Commands
+
+```gdb
+# Breakpoints
+(gdb) break kmain              # Break at function
+(gdb) break kernel.c:100       # Break at line
+(gdb) break sys_fork           # Break at syscall
+(gdb) info breakpoints         # List breakpoints
+(gdb) delete 1                 # Delete breakpoint 1
+
+# Execution
+(gdb) continue                 # Continue running
+(gdb) step                     # Step into function
+(gdb) next                     # Step over function
+(gdb) finish                   # Run until function returns
+
+# Inspection
+(gdb) print variable           # Print variable value
+(gdb) print *pointer           # Dereference pointer
+(gdb) print/x value            # Print as hex
+(gdb) x/10xw 0xC0000000        # Examine memory (hex words)
+
+# Call stack
+(gdb) backtrace                # Show call stack
+(gdb) frame 2                  # Switch to frame 2
+(gdb) info locals              # Show local variables
+
+# Registers
+(gdb) info registers           # Show all registers
+(gdb) print $eax               # Print EAX register
+
+# Process info
+(gdb) info threads             # Show threads (limited in MentOS)
+```
+
+### Debugging Specific Components
+
+#### Debug Bootloader
+
+```gdb
+(gdb) break boot_main
+(gdb) continue
+(gdb) step                     # Step through boot process
+(gdb) print multiboot_magic    # Check multiboot
+```
+
+#### Debug Kernel Initialization
+
+```gdb
+(gdb) break kmain
+(gdb) continue
+(gdb) break mem_init           # Break at memory init
+(gdb) break vfs_init           # Break at VFS init
+```
+
+#### Debug System Calls
+
+```gdb
+(gdb) break sys_fork           # Break at fork syscall
+(gdb) break sys_read           # Break at read syscall
+(gdb) continue
+# Trigger syscall from MentOS shell
+(gdb) backtrace                # See call stack
+```
+
+#### Debug Process Scheduler
+
+```gdb
+(gdb) break scheduler_pick_next_task
+(gdb) continue
+# Let scheduler run
+(gdb) print current_task->pid
+(gdb) print run_queue
+```
+
+### VSCode Debugging
+
+MentOS includes a VSCode launch configuration.
+
+1. Open MentOS folder in VSCode
+2. Run `make qemu-gdb` in terminal
+3. Press `F5` or use "Run > Start Debugging"
+4. Select "(gdb) Attach" configuration
+
+The debugger will connect to QEMU and stop at breakpoints.
+
+## Kernel Logging
+
+The kernel provides logging functions for debug output.
+
+### Log Levels
+
+```c
+#define LOGLEVEL_EMERG   0    // System unusable
+#define LOGLEVEL_ALERT   1    // Action must be taken immediately
+#define LOGLEVEL_CRIT    2    // Critical conditions
+#define LOGLEVEL_ERR     3    // Error conditions
+#define LOGLEVEL_WARNING 4    // Warning conditions
+#define LOGLEVEL_NOTICE  5    // Normal but significant (default minimum)
+#define LOGLEVEL_INFO    6    // Informational
+#define LOGLEVEL_DEBUG   7    // Debug-level messages
+```
+
+### Logging Functions
+
+```c
+pr_emerg("System is unusable\n");
+pr_alert("Action required\n");
+pr_crit("Critical error\n");
+pr_err("Error: %d\n", errno);
+pr_warning("Warning: %s\n", msg);
+pr_notice("Normal but significant\n");
+pr_info("Informational message\n");
+pr_debug("Debug: value=%d\n", value);
+```
+
+**Default**: Only `pr_notice` and below are displayed.
+
+### Changing Log Level
+
+Add at the top of your source file:
+
+```c
+// Include the kernel log levels
+#include "sys/kernel_levels.h"
+
+// Change header prefix
+#define __DEBUG_HEADER__ "[MYMOD]"
+
+// Set log level
+#define __DEBUG_LEVEL__ LOGLEVEL_DEBUG
+
+// Include debugging header
+#include "io/debug.h"
+```
+
+Now all levels from `DEBUG` down to `EMERG` will be shown with `[MYMOD]` prefix.
+
+### Example
+
+```c
+// kernel/src/fs/myfs.c
+#include "sys/kernel_levels.h"
+#define __DEBUG_HEADER__ "[MYFS ]"
+#define __DEBUG_LEVEL__ LOGLEVEL_INFO
+#include "io/debug.h"
+
+void myfs_init(void)
+{
+    pr_info("Initializing MyFS\n");
+    pr_debug("Debug info: %d\n", some_value);  // Won't show (INFO level)
+}
+```
+
+### Viewing Logs
+
+Kernel logs appear in the terminal where you ran `make qemu`:
+
+```
+[BOOT  ] Bootloader starting...
+[KERN  ] Kernel initialized
+[MEM   ] Memory: 128MB
+[VFS   ] Mounted root filesystem
+[MYFS  ] Initializing MyFS
+```
+
+## User-space Debugging
+
+### Printf Debugging
+
+Use standard `printf()` in userspace programs:
+
+```c
+// userspace/bin/myprog.c
+#include <stdio.h>
+
+int main(void)
+{
+    printf("Debug: starting\n");
+    int result = some_function();
+    printf("Debug: result = %d\n", result);
+    return 0;
+}
+```
+
+Output appears in the MentOS shell.
+
+### Assertions
+
+Use `assert()` for runtime checks:
+
+```c
+#include <assert.h>
+
+void my_function(int *ptr)
+{
+    assert(ptr != NULL);  // Check pointer
+    assert(*ptr > 0);     // Check value
+    // ...
+}
+```
+
+If assertion fails, program aborts with message.
+
+### Return Value Checking
+
+Always check system call return values:
+
+```c
+int fd = open("/etc/passwd", O_RDONLY);
+if (fd < 0) {
+    perror("open failed");
+    return 1;
+}
+```
+
+## Memory Debugging
+
+### Kernel Memory Tracing
+
+Enable memory tracing at build time:
+
+```bash
+cmake .. -DENABLE_KMEM_TRACE=ON
+cmake .. -DENABLE_PAGE_TRACE=ON
+make
+```
+
+This adds logging to all `kmalloc()`, `kfree()`, and page allocation calls.
+
+### Checking for Leaks
+
+Look for allocation/free imbalances in kernel logs:
+
+```
+[MEM] kmalloc(256) = 0xC0100000
+[MEM] kfree(0xC0100000)
+```
+
+Unmatched `kmalloc` = memory leak.
+
+### Page Fault Debugging
+
+When a page fault occurs, kernel logs:
+
+```
+[PAGE FAULT] addr=0x12345678, error=0x02
+  EIP: 0xC0001234
+  CR2: 0x12345678
+```
+
+**Error code bits**:
+- Bit 0: Page present (0 = not present, 1 = protection fault)
+- Bit 1: Write operation (0 = read, 1 = write)
+- Bit 2: User mode (0 = kernel, 1 = user)
+
+Common causes:
+- **Not present + kernel**: Accessing unmapped memory
+- **Not present + user**: Accessing kernel memory from userspace
+- **Protection + user**: Writing to read-only memory
+
+## Crash Analysis
+
+### Kernel Panic
+
+When kernel panics:
+
+```
+KERNEL PANIC: Unable to mount root fs
+  EIP: 0xC0001234
+  EAX: 0x00000000  EBX: 0xC0100000
+  Call trace:
+    0xC0001234: vfs_mount+0x42
+    0xC0002000: kmain+0x120
+```
+
+1. Note EIP (instruction pointer)
+2. Use `objdump` to find function:
+   ```bash
+   objdump -d build/mentos/kernel.bin | grep C0001234
+   ```
+3. Check call trace for root cause
+
+### Triple Fault (QEMU Resets)
+
+If QEMU keeps rebooting:
+- CPU exception during critical operation
+- Usually GDT, IDT, or paging issue
+- Enable GDB and break early:
+  ```gdb
+  (gdb) break boot_main
+  (gdb) continue
+  (gdb) step
+  ```
+
+## Common Issues and Solutions
+
+### Issue: "No such file or directory"
+
+**Cause**: Program not in filesystem image
+
+**Solution**:
+```bash
+make filesystem
+make qemu
+```
+
+### Issue: "Permission denied"
+
+**Cause**: File permissions or not running as root
+
+**Solution**: Check file permissions in `filesystem/`
+
+### Issue: Infinite Loop in Kernel
+
+**Symptoms**: MentOS hangs, no response
+
+**Debug**:
+```gdb
+# Connect with GDB
+(gdb) Ctrl+C              # Interrupt
+(gdb) backtrace           # See where it's stuck
+(gdb) info registers      # Check EIP
+```
+
+### Issue: Syscall Returns -1
+
+**Cause**: Syscall failed, check errno
+
+**Debug**:
+```c
+#include <errno.h>
+
+int fd = open("/file", O_RDONLY);
+if (fd < 0) {
+    printf("Error: %d (%s)\n", errno, strerror(errno));
+}
+```
+
+### Issue: Segmentation Fault in Userspace
+
+**Cause**: Invalid memory access
+
+**Debug**:
+1. Use GDB:
+   ```gdb
+   (gdb) break main
+   (gdb) continue
+   (gdb) step
+   ```
+2. Check pointers before dereferencing
+3. Add assertions:
+   ```c
+   assert(ptr != NULL);
+   ```
+
+## Performance Profiling
+
+### Time Measurement
+
+Use `clock()` or `gettimeofday()`:
+
+```c
+#include <time.h>
+
+clock_t start = clock();
+// ... code to measure ...
+clock_t end = clock();
+
+double cpu_time = ((double)(end - start)) / CLOCKS_PER_SEC;
+printf("Time: %f seconds\n", cpu_time);
+```
+
+### Instrumentation
+
+Add timing logs in critical paths:
+
+```c
+pr_info("Starting operation\n");
+uint64_t start = read_tsc();  // Read CPU timestamp counter
+
+// ... operation ...
+
+uint64_t end = read_tsc();
+pr_info("Operation took %llu cycles\n", end - start);
+```
+
+## Tools
+
+### objdump
+
+Disassemble binaries:
+
+```bash
+objdump -d build/mentos/bootloader.bin | less
+objdump -d build/mentos/kernel.bin | grep sys_fork
+```
+
+### nm
+
+List symbols:
+
+```bash
+nm build/mentos/kernel.bin | grep kmalloc
+```
+
+### readelf
+
+Inspect ELF files:
+
+```bash
+readelf -h build/mentos/kernel.bin
+readelf -S build/mentos/kernel.bin  # Show sections
+```
+
+## Tips
+
+1. **Use meaningful log prefixes** (`__DEBUG_HEADER__`)
+2. **Check return values** of all functions
+3. **Initialize variables** to catch uninitialized usage
+4. **Use assertions** for invariant checking
+5. **Enable tracing** during development
+6. **Commit often** so you can bisect bugs
+7. **Test incrementally** after each change
+
+## Next Steps
+
+- [[Development Guide]] - Add your own code
+- [[Kernel]] - Understand kernel internals
+- [[System Calls]] - Debug syscall issues
+
+---
+
+**Previous**: [[Development Guide]] | **Next**: [[Scheduling]] →
