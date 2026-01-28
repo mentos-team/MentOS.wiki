@@ -1,5 +1,3 @@
-# Debugging
-
 Debugging techniques for MentOS kernel and userspace programs.
 
 ## GDB Debugging
