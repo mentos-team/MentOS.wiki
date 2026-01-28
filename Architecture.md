@@ -1,401 +1,532 @@
-# MentOS Architecture
+# Understanding MentOS Architecture
 
-Understanding the MentOS project structure.
+This page teaches you how MentOS is organized and why it's designed this way.
 
-## Project Overview
+## How to Think About an Operating System
 
-MentOS is organized into clear, modular components:
+An operating system has three main jobs:
+
+1. **Manage hardware** - Control CPU, memory, disk, keyboard, screen
+2. **Isolate programs** - Keep programs from crashing each other
+3. **Provide services** - Give programs easy ways to do hard things (like reading files)
+
+To do this, MentOS is split into layers:
+
+```text
+┌─────────────────────────────────────────────┐
+│  User Programs (ring 3 - restricted)        │  ← What you interact with
+│  shell, ls, cat, ps, etc.                   │
+├─────────────────────────────────────────────┤
+│  C Library                                  │  ← Makes syscalls easy
+│  printf, malloc, fork, read, write          │
+├─────────────────────────────────────────────┤
+│  System Call Interface (INT 0x80)           │  ← The gate between user/kernel
+├─────────────────────────────────────────────┤
+│  Kernel (ring 0 - full control)             │  ← The actual OS
+│  • Processes                                │
+│  • Memory management                        │
+│  • File systems                             │
+│  • Device drivers                           │
+└─────────────────────────────────────────────┘
+         ↓
+┌─────────────────────────────────────────────┐
+│  Hardware (CPU, RAM, disk, keyboard)        │
+└─────────────────────────────────────────────┘
+```
+
+**Key Idea:** User programs can't touch hardware directly. They must ask the kernel through **system calls**.
+
+## The Project Structure (The Big Picture)
 
 ```bash
 mentos/
-├── boot/              ← Bootloader (first code executed)
-├── kernel/            ← Core OS (processes, memory, drivers, syscalls)
-├── lib/               ← C library + system call wrappers
-├── userspace/         ← User programs and tests
-├── filesystem/        ← Root filesystem content (becomes rootfs.img)
-├── iso/               ← ISO boot files for GRUB
-├── doc/               ← Documentation
-├── scripts/           ← Utility scripts
-├── CMakeLists.txt     ← Build configuration
-└── toolchain-i686-elf.cmake
+├── boot/         # "Turn on the computer"
+├── kernel/       # "The operating system brain"
+├── lib/          # "Helper functions for everyone"
+├── userspace/    # "The programs you run"
+└── filesystem/   # "Your files and folders"
 ```
 
-## Component Breakdown
+Let's understand each one.
 
-### boot/ - Bootloader
+## 1. boot/ - "Turn On the Computer"
 
-**Purpose**: First code executed after BIOS/GRUB loads MentOS
+**What it does:** When you power on a computer, the BIOS loads the first bit of code. That's the bootloader. Its job is simple:
 
-**Contains**:
+1. Set up the CPU (enable protected mode, configure memory)
+2. Load the kernel into RAM
+3. Jump to the kernel's start address
 
-- `src/boot.S` - Assembly entry point, CPU setup
-- `src/boot.c` - Bootloader logic, kernel loading
-- `src/multiboot.c` - Multiboot specification handling
-- `linker/boot.lds` - Bootloader linker script
-- `linker/kernel.lds` - Kernel linker script
+**Why separate from kernel?** The CPU starts in a very limited "real mode" (16-bit). The bootloader does the hard work of switching to "protected mode" (32-bit) so the kernel can run normally.
 
-**Output**: `build/mentos/bootloader.bin` (bootloader + embedded kernel)
+**Files you'll see:**
+- `boot/src/boot.S` - Assembly code that runs first (CPU setup)
+- `boot/src/boot.c` - C code that loads the kernel
+- `boot/linker/boot.lds` - Instructions for where to put code in memory
 
-**Details**: [[Bootloader]]
+**Think of it as:** The key you turn to start your car. It's not the engine (kernel), but it's necessary to start it.
 
-### kernel/ - Operating System Core
+## 2. kernel/ - "The Operating System Brain"
 
-**Purpose**: Core OS functionality (runs in ring 0)
+**What it does:** This is the actual OS! It provides:
 
-**Key Subsystems**:
+- **Process management** - Run multiple programs "at the same time" (time-slicing)
+- **Memory management** - Give each program its own memory space
+- **File systems** - Organize files on disk
+- **Device drivers** - Talk to keyboard, screen, disk
+- **System calls** - Let programs request services
 
-- `process/` - Process management, scheduler
-- `mem/` - Memory management (paging, buddy, slab)
-- `fs/` - File systems (VFS, EXT2, procfs)
-- `drivers/` - Hardware drivers (keyboard, ATA, RTC)
-- `descriptor_tables/` - GDT, IDT, exception handlers
-- `system/` - System calls, signals
-- `io/` - Video output, debug utilities
-- `ipc/` - Inter-process communication
+**Why it's structured this way:
 
-**Output**: `build/mentos/kernel.bin`
+**Why it's structured this way:**
 
-**Details**: [[Kernel]]
+```bash
+kernel/
+├── inc/          # Header files (declarations)
+└── src/          # Implementation files
+    ├── process/      # How to run multiple programs
+    ├── mem/          # How to manage RAM
+    ├── fs/           # How to read/write files
+    ├── drivers/      # How to use hardware (keyboard, disk, screen)
+    ├── system/       # System calls (the API for userspace)
+    └── ...
+```
 
-### lib/ - C Standard Library
+Each folder solves one problem. For example:
 
-**Purpose**: Provides C standard library functions and POSIX system call wrappers
+- **process/** - "How do I run 10 programs with only 1 CPU?"
+- **mem/** - "How do I give each program its own memory without them interfering?"
+- **fs/** - "How do I organize files on a spinning disk?"
 
-**Contains**:
+**Think of it as:** The brain has different regions (vision, hearing, movement). The kernel has different subsystems (processes, memory, files).
 
-- Standard C functions (string, stdio, math, etc.)
-- System call wrappers (`fork()`, `exec()`, `read()`, etc.)
-- Data structures (lists, hashmaps, trees)
-- Kernel utilities
+**Key files to explore:**
+- `kernel/src/kernel.c` - The `kmain()` function (kernel starts here)
+- `kernel/src/process/scheduler.c` - How the CPU is shared between programs
+- `kernel/src/mem/paging.c` - How each program gets "virtual" memory
+- `kernel/src/fs/vfs.c` - How files work (Virtual File System)
 
-**Used by**: Both kernel and userspace programs
+For deep details, see [[Kernel]].
 
-**Details**: [[C Library]]
+## 3. lib/ - "Helper Functions for Everyone"
 
-### userspace/ - User Programs
+**What it does:** When you write `printf("Hello")` or `malloc(100)`, where does that code come from? The **C library** (libc).
 
-**Purpose**: User-mode applications and tests (ring 3)
+MentOS includes its own mini-libc that provides:
 
-**Structure**:
+- **Standard functions** - `printf`, `strlen`, `memcpy`, etc.
+- **System call wrappers** - `fork()`, `read()`, `write()` (these call the kernel)
+- **Data structures** - Lists, hash tables (used by kernel too)
 
-- `bin/` - Executables (shell, ls, cat, ps, etc.) - 40+ programs
-- `tests/` - Test suite - 60+ tests
+**Why we need it:** The kernel and userspace programs both need common functions. Instead of writing `strlen()` twice, we share one library.
 
-**Output**: Binaries in `filesystem/bin/` and `filesystem/bin/tests/`
+```bash
+lib/
+├── inc/          # Headers (string.h, stdlib.h, unistd.h, etc.)
+└── src/
+    ├── string/       # String functions (strlen, strcpy, etc.)
+    ├── stdio/        # Printf, file I/O
+    ├── stdlib/       # malloc, free, qsort
+    ├── unistd/       # System call wrappers (fork, exec, read, write)
+    └── ...
+```
 
-**Details**: [[Userspace Programs]]
+**Think of it as:** The toolbox that both the kernel and programs use. Instead of reinventing `strlen()` everywhere, just include `<string.h>`.
 
-### filesystem/ - Root Filesystem
+For details, see [[C Library]].
 
-**Purpose**: Content for the EXT2 filesystem image
+## 4. userspace/ - "The Programs You Run"
 
-**Structure**:
+**What it does:** This folder contains the actual programs users run:
+
+- `shell` - Command-line interface
+- `ls` - List files
+- `cat` - Display file contents
+- `ps` - Show running processes
+- ...40+ programs total
+
+**Why separate from kernel?** These programs run in **ring 3** (user mode) with restrictions:
+
+- Can't access hardware directly
+- Can't read other program's memory
+- Must use system calls to do anything "privileged"
+
+```bash
+userspace/
+├── bin/          # Programs (shell, ls, cat, ps, etc.)
+└── tests/        # Test programs (for checking if OS works)
+```
+
+**How they're different from kernel code:**
+
+| Kernel | Userspace Programs |
+|--------|-------------------|
+| Runs in ring 0 (full access) | Runs in ring 3 (restricted) |
+| Can crash the whole system | Can only crash themselves |
+| Directly accesses hardware | Must use system calls |
+| Never exits | Can exit/terminate |
+
+**Think of it as:** Apps on your phone. They can't directly control the battery or screen - they ask the OS (Android/iOS).
+
+For how to write programs, see [[Userspace Programs]].
+
+## 5. filesystem/ - "Your Files and Folders"
+
+**What it does:** When MentOS boots, it needs a disk with files on it. This folder contains the **template** for that disk:
 
 ```bash
 filesystem/
-├── bin/           ← Compiled executables (populated during build)
-├── dev/           ← Device files (empty, created at runtime)
-├── etc/           ← Configuration files (passwd, group, shadow)
-├── home/          ← User home directories
-├── proc/          ← Process filesystem (empty, mounted at runtime)
-├── root/          ← Root user home
-└── usr/share/man/ ← Manual pages
+├── bin/          # Executables (copied from userspace/ during build)
+├── etc/          # Configuration files (passwd, group, shadow)
+├── home/         # User home directories
+├── proc/         # Process info (created at runtime)
+└── root/         # Root user's home directory
 ```
 
-**Output**: `build/rootfs.img` (32MB EXT2 image)
+During build, this becomes `rootfs.img` - a 32MB EXT2 filesystem image that MentOS mounts as `/`.
 
-**Important**: DO NOT put development documentation here - it becomes part of the OS!
+**Important:** Don't put development docs here! Anything in this folder ends up inside the OS's disk image.
 
-### iso/ - Boot Images
+**Think of it as:** The starting files on a fresh Windows/Linux installation. You're pre-loading the OS with basic files.
 
-**Purpose**: GRUB bootloader configuration for ISO builds
+## How Everything Connects (The Build Process)
 
-**Contains**:
+When you run `make`, here's what happens:
 
-- `boot/grub/grub.cfg` - GRUB configuration
+```text
+Step 1: Compile the kernel
+   kernel/src/** → kernel.bin
 
-**Used by**: `make qemu-grub`
+Step 2: Compile the bootloader  
+   boot/src/** → bootloader (links kernel.bin inside it)
+   
+Step 3: Compile the C library
+   lib/src/** → libc (static library)
 
-## Build Flow
-
-### 1. Compile Bootloader
-
-```bash
-boot/src/*.c + boot/src/*.S
-         ↓
-   bootloader library
+Step 4: Compile userspace programs
+   userspace/bin/*.c + libc → executables
+   
+Step 5: Create filesystem image
+   filesystem/ + compiled programs → rootfs.img (EXT2 disk image)
+   
+Step 6: Boot!
+   QEMU loads bootloader.bin
+   Bootloader loads kernel
+   Kernel mounts rootfs.img
+   Kernel runs /bin/init
+   Init starts login and shell
 ```
 
-### 2. Compile Kernel
+**Visual diagram:**
 
-```bash
-kernel/src/** (all subsystems)
-         ↓
-   kernel.bin (standalone kernel binary)
+```text
+┌──────────────────────────────────────────────────────────┐
+│ 1. BIOS loads bootloader.bin                             │
+│    ┌──────────────┐                                      │
+│    │ Bootloader   │──────────┐                           │
+│    │ + embedded   │          │                           │
+│    │   kernel.bin │          ↓                           │
+│    └──────────────┘    2. Bootloader starts kernel       │
+│                        ┌──────────────┐                  │
+│                        │    Kernel    │                  │
+│                        │  (kernel.c)  │                  │
+│                        └───────┬──────┘                  │
+│                                │                          │
+│                                ↓                          │
+│                        3. Kernel mounts disk              │
+│                        ┌──────────────┐                  │
+│                        │  rootfs.img  │                  │
+│                        │  (EXT2 disk) │                  │
+│                        └───────┬──────┘                  │
+│                                │                          │
+│                                ↓                          │
+│                        4. Kernel runs /bin/init           │
+│                        ┌──────────────┐                  │
+│                        │ /bin/init    │──┐               │
+│                        └──────────────┘  │               │
+│                                          ↓               │
+│                                   5. Init starts login   │
+│                                   ┌──────────────┐       │
+│                                   │ /bin/login   │──┐    │
+│                                   └──────────────┘  │    │
+│                                                     ↓    │
+│                                              6. Shell    │
+│                                              ┌─────────┐ │
+│                                              │ /bin/sh │ │
+│                                              └─────────┘ │
+└──────────────────────────────────────────────────────────┘
 ```
 
-### 3. Combine Bootloader + Kernel
+## Memory Layout (How RAM is Organized)
 
-```bash
-bootloader library + kernel.bin (as embedded data)
-         ↓
-Link using boot.lds
-         ↓
-bootloader.bin (final bootable binary)
+When MentOS runs, RAM is split:
+
+```text
+Physical Memory (what the hardware sees):
+┌──────────────────────────────────────────┐
+│ 0xFFFFFFFF  Top of RAM (varies)          │
+│       ↑                                  │
+│       │  Free RAM (for programs, heap)  │
+│       │                                  │
+│ 0x00100000  Kernel loaded here           │
+│ 0x00000000  Reserved (BIOS, hardware)    │
+└──────────────────────────────────────────┘
+
+Virtual Memory (what programs see):
+┌──────────────────────────────────────────┐
+│ 0xFFFFFFFF  Kernel space (ring 0 only)   │
+│       ↓     Shared by all processes      │
+│ 0xC0000000  ← Kernel starts here         │
+├──────────────────────────────────────────┤
+│ 0xBFFFFFFF  User space (ring 3)          │
+│       ↑     Stack (grows down)           │
+│      ...    (gap)                        │
+│       ↓     Heap (grows up)              │
+│       │     .bss (uninitialized data)    │
+│       │     .data (initialized data)     │
+│       │     .text (program code)         │
+│ 0x00000000  NULL pointer (invalid)       │
+└──────────────────────────────────────────┘
 ```
 
-### 4. Compile C Library
+**Why this split?**
 
-```bash
-lib/src/** (stdlib, syscalls, data structures)
-         ↓
-   libc (static library)
+- **Kernel (0xC0000000 - 0xFFFFFFFF):** Kernel code and data. All processes map the kernel here (read-only from user mode).
+- **User (0x00000000 - 0xBFFFFFFF):** Each process has its OWN view of this space. Process A's memory at 0x10000000 is completely different from Process B's memory at 0x10000000.
+
+This is called **virtual memory** - each process thinks it has the whole address space to itself!
+
+## How Programs Run (The System Call Boundary)
+
+This is the **most important concept** in OS design:
+
+```text
+User Program wants to read a file:
+┌────────────────────────────────────────────────┐
+│ User Mode (ring 3 - restricted)                │
+│                                                │
+│  int fd = open("/file.txt", O_RDONLY);         │
+│  read(fd, buffer, 100);                        │
+│         ↓                                      │
+│  Libc wraps into syscall:                      │
+│    eax = 3 (syscall number for read)           │
+│    ebx = fd                                    │
+│    ecx = buffer                                │
+│    edx = 100                                   │
+│    INT 0x80  ← CROSSES THE BOUNDARY            │
+└────────────────────────────────────────────────┘
+                   ↓
+         CPU switches to ring 0
+                   ↓
+┌────────────────────────────────────────────────┐
+│ Kernel Mode (ring 0 - full control)            │
+│                                                │
+│  syscall_handler() receives interrupt          │
+│    → Calls sys_read(fd, buffer, 100)           │
+│    → Validates fd is valid                     │
+│    → Validates buffer is in userspace          │
+│    → Reads from disk/cache                     │
+│    → Copies data to user buffer                │
+│    → Returns byte count in eax                 │
+│                   ↓                            │
+│         CPU switches back to ring 3            │
+└────────────────────────────────────────────────┘
+                   ↓
+┌────────────────────────────────────────────────┐
+│ User Mode (ring 3)                             │
+│                                                │
+│  read() returns eax (byte count) to program    │
+└────────────────────────────────────────────────┘
 ```
 
-### 5. Compile Userspace Programs
+**Key rules:**
+1. User programs CANNOT directly access hardware
+2. User programs CANNOT read other program's memory
+3. User programs MUST use system calls for privileged operations
 
-```bash
-userspace/bin/*.c + libc
-         ↓
-   Individual executables (shell, cat, ls, etc.)
-         ↓
-   Placed in filesystem/bin/
+This protects the system from crashes and malicious code!
+
+## What Happens When You Boot MentOS?
+
+Let's walk through the complete startup sequence:
+
+### 1. Power On → BIOS
+
+```text
+Computer powers on
+    ↓
+BIOS runs (hardware's built-in firmware)
+    ↓
+BIOS looks for bootable device (hard drive, CD, USB)
+    ↓
+BIOS loads first 512 bytes of disk (boot sector)
+    ↓
+BIOS jumps to that code
 ```
 
-### 6. Generate Filesystem
+### 2. Bootloader Runs
 
-```bash
-filesystem/* (all content)
-         ↓
-mke2fs (creates EXT2 image)
-         ↓
-rootfs.img (32MB EXT2 filesystem)
+```text
+boot/src/boot.S (assembly) runs:
+    ↓
+1. Set up minimal stack
+2. Set up Global Descriptor Table (GDT)
+    • Defines memory segments
+3. Switch from 16-bit real mode → 32-bit protected mode
+4. Call boot_main() (C code)
+
+boot/src/boot.c runs:
+    ↓
+5. Parse multiboot info (GRUB passes memory map, modules, etc.)
+6. Load kernel binary (it's embedded in bootloader.bin)
+7. Jump to kernel entry point (kmain)
 ```
 
-### 7. Boot
+### 3. Kernel Initializes
 
-```bash
-QEMU loads bootloader.bin
-         ↓
-Bootloader sets up CPU, loads kernel
-         ↓
-Kernel initializes subsystems
-         ↓
-Kernel mounts rootfs.img
-         ↓
-Kernel executes /bin/init
-         ↓
-Init starts login → shell
+```text
+kernel/src/kernel.c: kmain() runs:
+    ↓
+1. Parse multiboot structure
+2. Initialize video (VGA text mode)
+3. Initialize GDT (Global Descriptor Table)
+4. Initialize IDT (Interrupt Descriptor Table)
+    • Set up exception handlers (page fault, etc.)
+    • Set up interrupt handlers (timer, keyboard)
+5. Initialize memory management:
+    • Enable paging (virtual memory)
+    • Initialize buddy allocator (page allocation)
+    • Initialize slab allocator (object allocation)
+6. Initialize Virtual File System (VFS)
+7. Mount root filesystem (rootfs.img as /)
+8. Initialize device drivers:
+    • Keyboard
+    • ATA disk
+    • RTC (real-time clock)
+    • Video
+9. Initialize scheduler
+10. Create init process (PID 1)
+    • Load /bin/init as first userspace program
+11. Enable interrupts
+12. Enter idle loop (kernel waits for interrupts)
 ```
 
-## Memory Layout
+### 4. Userspace Starts
 
-### Physical Memory
+```text
+/bin/init runs (PID 1):
+    ↓
+1. Mount /proc filesystem
+2. Fork and execute /bin/login
 
-```bash
-0x00000000 - 0x000FFFFF   Low memory (1MB)
-0x00100000 - ...          Extended memory (kernel, programs, heap)
+/bin/login runs:
+    ↓
+1. Display login prompt
+2. Read username
+3. Validate user (check /etc/passwd)
+4. Fork and execute /bin/shell
+
+/bin/shell runs:
+    ↓
+1. Display prompt ("user@mentos:~$ ")
+2. Read commands
+3. Execute programs (fork + exec)
+4. Handle pipes, redirection, job control
 ```
 
-### Virtual Memory
+Now you're using MentOS!
 
-- **Kernel space**: 0xC0000000 - 0xFFFFFFFF (1GB, ring 0)
-- **User space**: 0x00000000 - 0xBFFFFFFF (3GB, ring 3)
+## Key Concepts to Understand
 
-### Process Address Space
+### 1. Ring 0 vs Ring 3
 
-```bash
-0xFFFFFFFF
-    ↑
-    Kernel (shared across all processes)
-0xC0000000
-    ↑
-    Stack (grows down)
-    ...
-    Heap (grows up)
-    ↑
-    .bss (uninitialized data)
-    .data (initialized data)
-    .text (code)
-0x00000000
+The x86 CPU has "privilege levels" (rings):
+
+- **Ring 0** (kernel mode) - Full access to everything
+- **Ring 3** (user mode) - Limited access, must use syscalls
+
+This is a **hardware feature** - the CPU enforces it. If a ring 3 program tries to access hardware directly, the CPU triggers a "general protection fault" and the kernel kills the program.
+
+### 2. Virtual Memory
+
+Each process has its own "view" of memory:
+
+```text
+Process A sees:             Process B sees:
+0x00000000: Its code        0x00000000: Its code
+0x10000000: Its heap        0x10000000: Its heap
+0xBFFFFFFF: Its stack       0xBFFFFFFF: Its stack
 ```
 
-## Key Data Structures
+Even though they "see" the same addresses, the CPU's **paging hardware** translates them to different physical RAM locations. This prevents programs from interfering with each other.
 
-### Processes
+### 3. Context Switching
+
+The CPU can only run one program at a time. The **scheduler** creates the illusion of multitasking:
+
+```text
+Timer interrupt every 10ms:
+    ↓
+1. Save current process state (registers, stack pointer)
+2. Select next process to run
+3. Load new process state
+4. Switch page directory (memory mappings)
+5. Resume execution
+```
+
+This happens so fast (100 times per second) that it feels like programs run simultaneously!
+
+### 4. System Calls
+
+The bridge between userspace and kernel:
 
 ```c
-// kernel/inc/process/process.h
-struct task_struct {
-    pid_t pid;                    // Process ID
-    struct mm_struct *mm;         // Memory descriptor
-    struct task_struct *parent;   // Parent process
-    struct list_head children;    // Child processes
-    uint32_t state;               // Process state
-    uint32_t priority;            // Scheduling priority
-    // ... many more fields
-};
+// Userspace:
+write(1, "Hello\n", 6);
+
+// Becomes:
+eax = 4         // syscall number for write
+ebx = 1         // file descriptor (stdout)
+ecx = "Hello\n" // buffer
+edx = 6         // count
+INT 0x80        // trigger interrupt → kernel mode
+
+// Kernel:
+syscall_handler() {
+    switch (eax) {
+    case 4: return sys_write(ebx, ecx, edx);
+    }
+}
 ```
 
-### File Descriptor
+## Where to Start Exploring
 
-```c
-// kernel/inc/fs/vfs.h
-struct file {
-    struct vfs_file_t *vfs_file;  // VFS file
-    int flags;                     // O_RDONLY, O_WRONLY, etc.
-    off_t f_pos;                   // Current file position
-    // ...
-};
-```
+**New to OS development?** Follow this path:
 
-### Memory Mapping
+1. **Read the bootloader** - `boot/src/boot.S` and `boot/src/boot.c`
+   - See how the CPU transitions from BIOS to kernel
+2. **Read kernel init** - `kernel/src/kernel.c: kmain()`
+   - See how the kernel sets up all subsystems
+3. **Read a simple syscall** - `kernel/src/fs/read_write.c: sys_read()`
+   - See how kernel serves userspace requests
+4. **Read a simple program** - `userspace/bin/cat.c`
+   - See how programs use syscalls
 
-```c
-// kernel/inc/mem/mm.h
-struct mm_struct {
-    struct page_directory_t *pgd; // Page directory
-    struct vm_area_struct *mmap;  // Memory mappings
-    unsigned long start_code;      // Code segment start
-    unsigned long end_code;        // Code segment end
-    unsigned long start_data;      // Data segment start
-    // ...
-};
-```
+**Want to add a feature?**
 
-## Initialization Sequence
-
-### Boot Phase
-
-1. **BIOS/GRUB** loads `bootloader.bin` at physical address
-2. **bootloader** (`boot/src/boot.S`):
-   - Sets up GDT (Global Descriptor Table)
-   - Enables protected mode
-   - Calls `boot_main()`
-3. **boot_main()** (`boot/src/boot.c`):
-   - Parses multiboot information
-   - Loads embedded kernel binary
-   - Jumps to kernel entry point
-
-### Kernel Phase
-
-1. **kmain()** (`kernel/src/kernel.c`):
-   - Initializes GDT, IDT
-   - Sets up memory management (paging, buddy system)
-   - Initializes VFS
-   - Mounts root filesystem
-   - Loads device drivers
-   - Starts scheduler
-   - Creates init process (PID 1)
-   - Enters idle loop
-
-### Userspace Phase
-
-1. **/bin/init** (`userspace/bin/init.c`):
-   - Mounts `/proc` filesystem
-   - Starts login process
-2. **/bin/login** (`userspace/bin/login.c`):
-   - Prompts for username
-   - Validates user (checks `/etc/passwd`)
-   - Executes shell
-3. **/bin/shell** (`userspace/bin/shell.c`):
-   - Reads commands
-   - Executes programs
-   - Handles pipes, job control
-
-## System Call Flow
-
-```bash
-Userspace program
-    ↓
-    calls fork() (from libc)
-    ↓
-    libc wrapper: _syscall0(SYS_fork)
-    ↓
-    INT 0x80 (switch to kernel mode)
-    ↓
-    kernel/src/system/syscall.c: syscall_handler()
-    ↓
-    dispatches to sys_fork()
-    ↓
-    kernel/src/process/fork.c: sys_fork()
-    ↓
-    creates new process
-    ↓
-    returns to userspace (new PID in eax)
-    ↓
-    libc returns result to caller
-```
-
-See [[System Calls]] for details.
-
-## Design Principles
-
-### 1. Linux Compatibility
-
-MentOS follows Linux design patterns:
-
-- Similar data structures (`task_struct`, `mm_struct`, `vfs_file_t`)
-- VFS (Virtual Filesystem) abstraction
-- POSIX-like system call interface
-- Buddy system + slab allocation
-
-### 2. Educational Focus
-
-- Well-documented code
-- Clear separation of components
-- Simple enough to understand
-- Realistic enough to be meaningful
-
-### 3. Modular Design
-
-- Each subsystem is self-contained
-- Clean interfaces between components
-- Easy to extend or replace components
-
-### 4. Build System
-
-- CMake-based configuration
-- Configurable options (scheduler, keymap, etc.)
-- Fast incremental builds
-- Cross-compilation support
-
-## File Organization
-
-### Header Files
-
-- `kernel/inc/` - All kernel headers
-- `lib/inc/` - Library headers (used by kernel and userspace)
-- `userspace/` - Program-specific headers (usually inline in .c files)
-
-### Source Files
-
-- `kernel/src/` - Kernel implementation
-- `lib/src/` - Library implementation
-- `userspace/bin/` - User programs
-- `userspace/tests/` - Test programs
-
-### Build Artifacts
-
-```bash
-build/
-├── mentos/
-│   ├── bootloader.bin
-│   └── kernel.bin
-├── libc/           ← Compiled library objects
-├── programs/       ← Compiled programs
-└── rootfs.img      ← Filesystem image
-```
+- New userspace program → see [[Userspace Programs]]
+- New system call → see [[System Calls]]
+- New scheduler → see [[Scheduling]]
+- Filesystem changes → see [[File Systems]]
 
 ## Further Reading
 
-- [[Bootloader]] - Boot process details
-- [[Kernel]] - Kernel internals
-- [[Memory Management]] - Paging, allocation
-- [[Process Management]] - Scheduler, processes
-- [[File Systems]] - VFS, EXT2
-- [[System Calls]] - Syscall interface
+- [[Bootloader]] - How boot/src/ works in detail
+- [[Kernel]] - Deep dive into kernel subsystems
+- [[System Calls]] - How to use and add syscalls
+- [[Userspace Programs]] - How to write programs
+- [[Building MentOS]] - How the build system works
 
 ---
 
-**Previous**: [[Home]] | **Next**: [[Bootloader]] →
+**Previous**: [[Home]] | **Next**: [[Bootloader]]
