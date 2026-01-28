@@ -1,5 +1,3 @@
-# Writing Userspace Programs
-
 This page teaches you how to write userspace programs for MentOS.
 
 ## What are Userspace Programs?
