@@ -1,5 +1,3 @@
-# Bootloader
-
 The first code executed when MentOS starts.
 
 ## Overview
