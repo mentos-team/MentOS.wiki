@@ -1,5 +1,3 @@
-# Contributing
-
 Guidelines for contributing to MentOS.
 
 ## Welcome
