@@ -2,7 +2,7 @@
 
 Guidelines for contributing to MentOS.
 
-## Welcome!
+## Welcome
 
 Thank you for considering contributing to MentOS! We welcome contributions from developers of all skill levels.
 
@@ -18,11 +18,14 @@ Thank you for considering contributing to MentOS! We welcome contributions from 
 
 1. **Fork** the repository on GitHub
 2. **Clone** your fork:
+
    ```bash
    git clone https://github.com/YOUR_USERNAME/MentOS.git
    cd MentOS
    ```
+
 3. **Create a branch** for your feature:
+
    ```bash
    git checkout -b feature/my-feature
    ```
@@ -99,6 +102,7 @@ Use consistent formatting:
 
 - **Indentation**: 4 spaces (no tabs)
 - **Braces**: K&R style
+
   ```c
   if (condition) {
       // code
@@ -106,6 +110,7 @@ Use consistent formatting:
       // code
   }
   ```
+
 - **Line length**: Prefer <100 characters
 - **Whitespace**: Space after keywords, around operators
 
@@ -117,13 +122,14 @@ Tool: `clang-format` (configuration in `.clang-format`)
 
 Use Conventional Commits format:
 
-```
+```text
 <type>(scope): short summary
 
 Detailed description (optional)
 ```
 
 **Types**:
+
 - `feature` - New features
 - `fix` - Bug fixes
 - `documentation` - Documentation only
@@ -138,6 +144,7 @@ Detailed description (optional)
 - `security` - Security-related improvements
 
 **Examples**:
+
 ```bash
 git commit -m "feature(scheduler): add CFS scheduler implementation"
 git commit -m "fix(kernel): handle NULL pointer in sys_fork"
@@ -184,6 +191,7 @@ git push origin feature/add-tmpfs
 ### Before Submitting
 
 1. **Test your changes**:
+
    ```bash
    make clean
    make
@@ -194,6 +202,7 @@ git push origin feature/add-tmpfs
    ```
 
 2. **Build documentation** (if you changed APIs):
+
    ```bash
    cmake .. -DBUILD_DOCUMENTATION=ON
    make mentos_documentation
@@ -216,12 +225,13 @@ git push origin feature/add-tmpfs
 
 ### PR Title Format
 
-```
+```text
 <type>(scope): Brief description (#issue-number)
 ```
 
 Example:
-```
+
+```text
 feature(scheduler): Implement CFS scheduler (#42)
 ```
 
@@ -358,12 +368,14 @@ When filing a bug report, include:
 2. **MentOS version**: Git commit hash or release version
 3. **Environment**: OS, compiler version, QEMU version
 4. **Steps to reproduce**:
-   ```
+
+   ```text
    1. Build with: cmake .. -DSCHEDULER_TYPE=SCHEDULER_CFS
    2. Run: make qemu
    3. Execute: ls /proc
    4. Observe crash
    ```
+
 5. **Expected behavior**: What should happen
 6. **Actual behavior**: What actually happens
 7. **Logs/errors**: Include relevant output
@@ -394,12 +406,11 @@ What you expected to happen.
 What actually happened.
 
 **Logs**:
-```
-<paste relevant logs here>
-```
+<paste relevant logs here in a code block>
 
 **Additional Context**:
 Any other information that might be helpful.
+
 ```
 
 ## Feature Requests
