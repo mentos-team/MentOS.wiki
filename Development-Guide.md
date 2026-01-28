@@ -357,7 +357,7 @@ pr_info("Function called\n");
 pr_err("Error occurred: %d\n", errno);
 ```
 
-See [[Debugging#Kernel Logging]].
+See [[Debugging#kernel-logging]].
 
 ### 2. Use printf in Userspace
 
