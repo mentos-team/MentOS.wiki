@@ -1,5 +1,3 @@
-# Building MentOS
-
 This guide covers compiling MentOS from source.
 
 ## Quick Build
