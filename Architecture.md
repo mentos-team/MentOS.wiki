@@ -2,6 +2,8 @@
 
 This page teaches you how MentOS is organized and why it's designed this way.
 
+**Important:** All file paths and source code references in this document point to the actual MentOS repository structure. You can explore these files in the MentOS source tree starting from the project root directory.
+
 ## How to Think About an Operating System
 
 An operating system has three main jobs:
@@ -64,6 +66,8 @@ Let's understand each one.
 - `boot/src/boot.c` - C code that loads the kernel
 - `boot/linker/boot.lds` - Instructions for where to put code in memory
 
+See also: `kernel/inc/boot/` - Kernel's boot-related header files
+
 **Think of it as:** The key you turn to start your car. It's not the engine (kernel), but it's necessary to start it.
 
 ## 2. kernel/ - "The Operating System Brain"
@@ -89,14 +93,19 @@ kernel/
     ├── fs/           # How to read/write files
     ├── drivers/      # How to use hardware (keyboard, disk, screen)
     ├── system/       # System calls (the API for userspace)
+    ├── ipc/          # Inter-process communication (semaphores, message queues, shared memory)
+    ├── arch/         # Architecture-specific code (Intel i386)
     └── ...
 ```
 
-Each folder solves one problem. For example:
+Each folder solves one problem:
 
-- **process/** - "How do I run 10 programs with only 1 CPU?"
-- **mem/** - "How do I give each program its own memory without them interfering?"
-- **fs/** - "How do I organize files on a spinning disk?"
+- **process/** → `kernel/src/process/` - "How do I run 10 programs with only 1 CPU?"
+- **mem/** → `kernel/src/mem/` - "How do I give each program its own memory without them interfering?"
+- **fs/** → `kernel/src/fs/` - "How do I organize files on a spinning disk?"
+- **drivers/** → `kernel/src/drivers/` - "How do I talk to the keyboard, screen, and disk?"
+- **ipc/** → `kernel/src/ipc/` - "How do processes communicate and synchronize?"
+- **system/** → `kernel/src/system/` - "How do I handle system calls from userspace?"
 
 **Think of it as:** The brain has different regions (vision, hearing, movement). The kernel has different subsystems (processes, memory, files).
 
@@ -122,14 +131,24 @@ MentOS includes its own mini-libc that provides:
 
 ```bash
 lib/
-├── inc/          # Headers (string.h, stdlib.h, unistd.h, etc.)
+├── inc/          # Headers (string.h, stdlib.h, unistd.h, sys/ipc.h, etc.)
+│   ├── sys/          # System-related headers (ipc.h, sem.h, msg.h, shm.h, types.h)
+│   ├── bits/         # Low-level type definitions
+│   └── ...
 └── src/
-    ├── string/       # String functions (strlen, strcpy, etc.)
-    ├── stdio/        # Printf, file I/O
-    ├── stdlib/       # malloc, free, qsort
-    ├── unistd/       # System call wrappers (fork, exec, read, write)
+    ├── string/       # String functions (strlen, strcpy, etc.) → lib/src/string/
+    ├── stdio/        # Printf, file I/O → lib/src/stdio/
+    ├── stdlib/       # malloc, free, qsort → lib/src/stdlib/
+    ├── unistd/       # System call wrappers (fork, exec, read, write) → lib/src/unistd/
+    ├── sys/          # System-level functions (IPC syscalls, time, etc.) → lib/src/sys/
     └── ...
 ```
+
+**Key files to explore:**
+- `lib/inc/unistd.h` - System call declarations
+- `lib/inc/sys/ipc.h` - IPC-related header file
+- `lib/src/unistd/` - Implementation of fork(), exec(), read(), write(), etc.
+- `lib/src/sys/` - IPC system call wrappers
 
 **Think of it as:** The toolbox that both the kernel and programs use. Instead of reinventing `strlen()` everywhere, just include `<string.h>`.
 
@@ -139,10 +158,10 @@ For details, see [[C Library]].
 
 **What it does:** This folder contains the actual programs users run:
 
-- `shell` - Command-line interface
-- `ls` - List files
-- `cat` - Display file contents
-- `ps` - Show running processes
+- `shell` - Command-line interface → `userspace/bin/shell.c`
+- `ls` - List files → `userspace/bin/ls.c`
+- `cat` - Display file contents → `userspace/bin/cat.c`
+- `ps` - Show running processes → `userspace/bin/ps.c`
 - ...40+ programs total
 
 **Why separate from kernel?** These programs run in **ring 3** (user mode) with restrictions:
@@ -153,8 +172,13 @@ For details, see [[C Library]].
 
 ```bash
 userspace/
-├── bin/          # Programs (shell, ls, cat, ps, etc.)
-└── tests/        # Test programs (for checking if OS works)
+├── bin/          # Programs (shell, ls, cat, ps, etc.) → userspace/bin/
+├── tests/        # Test programs (for checking if OS works) → userspace/tests/
+│   ├── t_msgget.c    # IPC message queue test
+│   ├── t_shmget.c    # IPC shared memory test
+│   ├── t_semget.c    # IPC semaphore test
+│   └── ...
+└── CMakeLists.txt
 ```
 
 **How they're different from kernel code:**
@@ -175,15 +199,21 @@ For how to write programs, see [[Userspace Programs]].
 **What it does:** When MentOS boots, it needs a disk with files on it. This folder contains the **template** for that disk:
 
 ```bash
-filesystem/
-├── bin/          # Executables (copied from userspace/ during build)
-├── etc/          # Configuration files (passwd, group, shadow)
-├── home/         # User home directories
-├── proc/         # Process info (created at runtime)
-└── root/         # Root user's home directory
+filesystem/          # → filesystem/ (root filesystem template)
+├── bin/             # Executables (copied from userspace/ during build)
+├── dev/             # Device files (created at runtime)
+├── etc/             # Configuration files (passwd, group, shadow)
+├── home/            # User home directories
+├── proc/            # Process info (created at runtime)
+└── root/            # Root user's home directory
 ```
 
-During build, this becomes `rootfs.img` - a 32MB EXT2 filesystem image that MentOS mounts as `/`.
+**Filesystem backend:**
+- **Built-on:** EXT2 filesystem (see `kernel/src/fs/ext2.c`)
+- **VFS layer:** `kernel/src/fs/vfs.c` - Virtual File System abstraction
+- **Drivers:** `kernel/src/fs/` - Contains ext2, procfs, pipe drivers
+
+During build, `filesystem/` becomes `rootfs.img` - a 32MB EXT2 filesystem image that MentOS mounts as `/`.
 
 **Important:** Don't put development docs here! Anything in this folder ends up inside the OS's disk image.
 
