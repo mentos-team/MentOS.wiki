@@ -3,6 +3,7 @@
 This page teaches you how processes communicate and synchronize with each other in MentOS.
 
 **Important:** All code examples and APIs shown here are **MentOS-specific**. The implementation is in:
+
 - **Header files:** `lib/inc/sys/sem.h`, `lib/inc/sys/msg.h`, `lib/inc/sys/shm.h`
 - **Kernel implementation:** `kernel/src/ipc/sem.c`, `kernel/src/ipc/msg.c`, `kernel/src/ipc/shm.c`
 - **System calls:** `kernel/inc/system/syscall.h` (sys_semget, sys_msgget, sys_shmget, etc.)
@@ -22,6 +23,7 @@ How do they coordinate? How does A tell B "here's a new request"? How does B tel
 **The challenge:** Processes are **isolated** - they have separate memory spaces and can't directly access each other's variables.
 
 **The solution:** **Inter-Process Communication (IPC)** - mechanisms that let processes:
+
 1. **Send messages** to each other
 2. **Share memory** for fast data exchange
 3. **Synchronize** their actions (locks, barriers)
@@ -51,12 +53,14 @@ Let's learn each one with practical examples!
 ### What is a Semaphore?
 
 A semaphore is a **counter** that processes can:
+
 - **Decrease** (P operation / wait) - "Wait for resource"
 - **Increase** (V operation / signal) - "Release resource"
 
 If a process tries to decrease below 0, it **blocks** (sleeps) until another process increases it.
 
 **Real-world analogy:** A parking lot with N spaces:
+
 - **sem_value = N** means N spaces available
 - Car enters → decrease (P operation)
 - Car leaves → increase (V operation)
@@ -108,6 +112,7 @@ int main(void)
 ```
 
 **What happens:**
+
 ```text
 Process A                    Process B
   │                             │
@@ -178,6 +183,7 @@ int main(void)
 ```
 
 **Behavior:**
+
 ```text
 Time  Producer           Semaphore   Consumer
 0     Produces item 0    1           (blocked, waiting)
@@ -258,6 +264,7 @@ int semctl(int semid, int semnum, int cmd, union semun arg);
 ```
 
 **MentOS Implementation Details:**
+
 - Header: `lib/inc/sys/sem.h` - Defines semaphore structures and function declarations
 - Kernel: `kernel/src/ipc/sem.c` - Implements semget, semop, semctl system calls
 - Syscalls: `kernel/inc/system/syscall.h` - System call interface (sys_semget, sys_semop, sys_semctl)
@@ -268,12 +275,14 @@ int semctl(int semid, int semnum, int cmd, union semun arg);
 ### What is a Message Queue?
 
 A message queue is a **mailbox** where processes can:
+
 - **Send messages** (like putting a letter in a mailbox)
 - **Receive messages** (like checking your mailbox)
 
 Messages are **typed** - you can send/receive specific message types.
 
 **Key features:**
+
 - **Asynchronous** - sender doesn't wait for receiver
 - **Ordered** - FIFO (first in, first out)
 - **Persistent** - messages stay until received
@@ -447,6 +456,7 @@ int msgctl(int msqid, int cmd, struct msqid_ds *buf);
 ```
 
 **MentOS Implementation Details:**
+
 - Header: `lib/inc/sys/msg.h` - Defines message queue structures (msgbuf, msqid_ds, etc.)
 - Kernel: `kernel/src/ipc/msg.c` - Implements msgget, msgsnd, msgrcv, msgctl system calls
 - Syscalls: `kernel/inc/system/syscall.h` - System call interface (sys_msgget, sys_msgsnd, sys_msgrcv, sys_msgctl)
@@ -648,6 +658,7 @@ int main(void)
 ```
 
 **Why use shared memory here?**
+
 - **No copying** - 1MB stays in one place
 - **Fast** - Direct memory access
 - Alternative (message queue) would copy 1MB twice (send + receive)
@@ -675,6 +686,7 @@ int shmctl(int shmid, int cmd, struct shmid_ds *buf);
 ```
 
 **MentOS Implementation Details:**
+
 - Header: `lib/inc/sys/shm.h` - Defines shared memory structures (shmid_ds, shmatt_t, etc.)
 - Kernel: `kernel/src/ipc/shm.c` - Implements shmget, shmat, shmdt, shmctl system calls
 - Syscalls: `kernel/inc/system/syscall.h` - System call interface (sys_shmget, sys_shmat, sys_shmdt, sys_shmctl)
@@ -698,6 +710,7 @@ int shmctl(int shmid, int cmd, struct shmid_ds *buf);
 ```
 
 **General guidelines:**
+
 1. **Synchronization** → Semaphores
 2. **Commands/events** → Message queues
 3. **Large data** → Shared memory (+ semaphores for locking)
@@ -767,7 +780,8 @@ ipcrm -a
 ---
 
 **Key takeaway:** IPC is about communication and synchronization. Choose the mechanism that fits your problem: semaphores for locking, message queues for commands, shared memory for large data!
-  - `MSG_EXCEPT` - Receive any except type msgtyp
+
+- `MSG_EXCEPT` - Receive any except type msgtyp
 
 **Returns:**
 

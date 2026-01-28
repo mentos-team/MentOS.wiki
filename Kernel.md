@@ -14,6 +14,7 @@ The kernel is the core program that:
 4. **Enforces security** - Prevents programs from interfering with each other
 
 Think of it as the **traffic controller** of your computer:
+
 - Multiple programs want CPU time → kernel schedules them
 - Multiple programs need memory → kernel allocates RAM
 - Programs want to read files → kernel accesses the disk
@@ -62,7 +63,7 @@ Each box solves a specific problem. Let's understand them one by one.
 
 **The Solution:** The kernel creates the **illusion** of multiple CPUs by rapidly switching between programs.
 
-###How It Works
+### How It Works
 
 ```text
 Timeline (every 10ms, timer interrupt fires):
@@ -124,6 +125,7 @@ struct task_struct {
 MentOS supports multiple scheduling algorithms (configurable at build time):
 
 **1. Round-Robin (RR)** - Default, simple fairness
+
 ```text
 Queue: [A, B, C]
 → Run A for 10ms
@@ -131,9 +133,11 @@ Queue: [A, B, C]
 → Run C for 10ms
 → Repeat
 ```
+
 **Implementation:** `kernel/src/process/scheduler.c`
 
 **2. Completely Fair Scheduler (CFS)** - Linux-inspired
+
 ```text
 Track "virtual runtime" for each process:
   A: 100ms
@@ -142,9 +146,11 @@ Track "virtual runtime" for each process:
 
 → Pick process with lowest vruntime (C)
 ```
+
 **Implementation:** `kernel/src/process/scheduler.c` (CFS mode)
 
 **3. Priority-based** - Higher priority = more CPU
+
 ```text
 Priority queue:
   High priority (20): [Process A]
@@ -196,6 +202,7 @@ pid_t sys_fork(void)
 ```
 
 **Key trick:** Copy-on-Write (COW)
+
 - Child shares parent's memory pages
 - Pages marked "read-only"  
 - If either writes, kernel copies the page first
@@ -271,6 +278,7 @@ struct page_table_entry {
 The kernel has multiple memory allocators for different needs:
 
 **1. Buddy Allocator** - Allocates physical pages (4KB chunks)
+
 ```text
 Free memory split into powers of 2:
   Order 0: 4KB pages
@@ -286,6 +294,7 @@ Request 12KB?
 ```
 
 **2. Slab Allocator** - Caches common object sizes
+
 ```text
 Frequently allocated objects (task_struct, file, inode):
 → Pre-allocate a "slab" of these objects
@@ -294,6 +303,7 @@ Frequently allocated objects (task_struct, file, inode):
 ```
 
 **3. kmalloc/kfree** - Kernel's malloc
+
 ```text
 kmalloc(1024) → Uses slab allocator for common sizes
 kmalloc(100000) → Uses buddy allocator for large chunks
@@ -683,6 +693,7 @@ kernel/
 
 // Register handler
 interrupt_handler_install(vector, handler_func, flags)
+
 ```
 
 ### Device Drivers
@@ -857,6 +868,7 @@ void page_fault_handler(pt_regs_t *regs) {
 ```
 
 ## Key Design Patterns
+
 ## Further Reading
 
 - [[Architecture]] - Overall system structure

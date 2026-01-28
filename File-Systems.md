@@ -51,6 +51,7 @@ The VFS is a **layer of abstraction** that says: "I don't care if you're using E
 Think of these as "handles" to files and directories:
 
 #### **File Descriptor (fd)**
+
 ```text
 When you do: fd = open("/home/user/file.txt", O_RDONLY)
 
@@ -72,6 +73,7 @@ The kernel creates:
 **Real analogy:** Like a bookmark in a book. The fd tells you WHERE YOU ARE in the file (position = page 5).
 
 #### **Inode (index node)**
+
 ```text
 Every file/directory has an INODE that stores:
   • File type (regular file, directory, symlink, device)
@@ -87,6 +89,7 @@ Inode does NOT store the filename!
 **Real analogy:** Like a library card catalog entry. It describes WHAT a file is, but not its name or location.
 
 #### **Directory Entry (dentry)**
+
 ```text
 Maps FILENAME to INODE:
   "file.txt" → inode #12345
@@ -160,6 +163,7 @@ ssize_t n = read(3, buf, 10);  // Read 10 bytes from fd #3
 ```
 
 **MentOS Implementation:**
+
 - Path parsing: `kernel/src/fs/namei.c` (name to inode lookup)
 - File descriptor management: `kernel/src/fs/vfs.c`
 - Read/write operations: `kernel/src/fs/vfs.c`
@@ -223,6 +227,7 @@ struct ext2_inode {
 This is the clever part!
 
 Each inode has **15 block pointers**:
+
 - `i_block[0-11]` = Direct pointers (point directly to data blocks)
 - `i_block[12]` = Indirect pointer (points to block of pointers)
 - `i_block[13]` = Double indirect
@@ -268,6 +273,7 @@ When we need block #1000 in the file:
 ```
 
 **Why this design?**
+
 - Small files: Fast! Use direct pointers
 - Large files: Works! Use indirect pointers
 - Huge files: Still works! Use double/triple indirect
@@ -292,6 +298,7 @@ Bytes:  Data
 ```
 
 When kernel does `ls /home/user/`:
+
 1. Open inode of `/home/user/` (it's a directory)
 2. Read its data blocks (which contain directory entries)
 3. Parse entries: filename → inode → lookup inode metadata
@@ -316,6 +323,7 @@ ProcFS is **not on disk** - it's **generated on-the-fly** by the kernel.
 ```
 
 **Example:** When user reads `/proc/1/status`:
+
 1. Kernel sees: "Oh, this is a procfs file"
 2. Kernel calls: procfs_read_status()
 3. Function returns: Current process status as bytes
@@ -330,7 +338,7 @@ ProcFS is **not on disk** - it's **generated on-the-fly** by the kernel.
 A pipe is a special "file" that two processes use to communicate:
 
 ```bash
-$ cat bigfile.txt | grep "error"
+cat bigfile.txt | grep "error"
 ```
 
 ```text
@@ -355,6 +363,7 @@ fd = open("/home/user/newfile.txt", O_CREAT | O_WRONLY, 0644);
 ```
 
 **Behind the scenes:**
+
 1. Parse path → navigate to `/home/user/` directory inode
 2. Call EXT2 driver: "Create new inode"
 3. Inode allocated → added to inode table on disk
@@ -369,6 +378,7 @@ unlink("/home/user/oldfile.txt");
 ```
 
 **Behind the scenes:**
+
 1. Parse path → find inode #54321
 2. Remove directory entry "oldfile.txt"
 3. Mark inode as free in inode bitmap
@@ -383,6 +393,7 @@ mkdir("/home/user/newfolder", 0755);
 ```
 
 **Behind the scenes:**
+
 1. Create new inode (type=directory)
 2. Create directory entries within it:
    - "." → self inode
