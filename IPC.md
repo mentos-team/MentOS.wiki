@@ -1,5 +1,3 @@
-# Inter-Process Communication (IPC)
-
 This page teaches you how processes communicate and synchronize with each other in MentOS.
 
 **Important:** All code examples and APIs shown here are **MentOS-specific**. The implementation is in:
