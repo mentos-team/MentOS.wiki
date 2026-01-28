@@ -249,11 +249,13 @@ make
 
 1. Create `kernel/src/process/sched_custom.c`
 2. Implement scheduler interface:
+
    ```c
    void scheduler_custom_init(void);
    task_struct *scheduler_custom_pick_next(void);
    void scheduler_custom_enqueue(task_struct *task);
    ```
+
 3. Register in `kernel/CMakeLists.txt`
 4. Add CMake option in root `CMakeLists.txt`
 
