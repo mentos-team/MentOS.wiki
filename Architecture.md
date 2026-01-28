@@ -1,4 +1,4 @@
-# Architecture
+# MentOS Architecture
 
 Understanding the MentOS project structure.
 
