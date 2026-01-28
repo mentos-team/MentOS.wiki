@@ -1,5 +1,3 @@
-# Welcome to the MentOS Wiki
-
 MentOS (Mentoring Operating System) is an open-source educational operating system designed to provide a realistic yet understandable environment for learning OS development.
 
 ## 🚀 Quick Links
