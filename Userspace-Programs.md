@@ -1000,7 +1000,7 @@ runtests          # Run all tests
 Programs are compiled and linked with libc:
 
 ```c
-// Example program: programs/echo.c
+// Example program: userspace/bin/echo.c
 #include <stdio.h>
 #include <unistd.h>
 
@@ -1121,7 +1121,7 @@ if (pid == 0) {
 
 **Goal:** Create a simple program and run it on MentOS.
 
-**Program - programs/hello_os.c:**
+**Program - userspace/bin/hello_os.c:**
 
 ```c
 #include <stdio.h>
@@ -1142,7 +1142,7 @@ int main(int argc, char *argv[], char *envp[]) {
 
 **Build and Test:**
 
-1. Add to `programs/CMakeLists.txt`:
+1. Add to `userspace/bin/CMakeLists.txt`:
 
 ```cmake
 add_executable(hello_os hello_os.c)
@@ -1184,7 +1184,7 @@ I have 4 arguments
 
 **Goal:** Parse command-line arguments and perform operations.
 
-**Program - programs/calc.c:**
+**Program - userspace/bin/calc.c:**
 
 ```c
 #include <stdio.h>
@@ -1244,7 +1244,7 @@ int main(int argc, char *argv[]) {
 
 **Goal:** Read stdin and write to stdout (like Unix echo).
 
-**Program - programs/echo2.c:**
+**Program - userspace/bin/echo2.c:**
 
 ```c
 #include <stdio.h>
@@ -1310,7 +1310,7 @@ int main(int argc, char *argv[]) {
 
 **Goal:** Read input and count lines, words, and characters.
 
-**Program - programs/wc.c:**
+**Program - userspace/bin/wc.c:**
 
 ```c
 #include <stdio.h>
@@ -1370,7 +1370,7 @@ echo -e "Hello World\nThis is a test" > /tmp/test.txt
 
 **Goal:** Use fork/exec to launch other programs.
 
-**Program - programs/launcher.c:**
+**Program - userspace/bin/launcher.c:**
 
 ```c
 #include <stdio.h>

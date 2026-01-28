@@ -77,9 +77,9 @@ These run entirely in userspace - they **don't call the kernel**:
 
 ```c
 // lib/src/string.c
-int strlen(const char *s)
+size_t strlen(const char *s)
 {
-    int len = 0;
+    size_t len = 0;
     while (s[len] != '\0') len++;
     return len;
 }
@@ -748,7 +748,7 @@ void warn(const char *fmt, ...);
 
 ## Runtime Startup (crt0.S)
 
-The C runtime startup file (`libc/src/crt0.S`) performs x86-specific initialization:
+The C runtime startup file (`lib/src/crt0.S`) performs x86-specific initialization:
 
 1. **Entry Point** - Initial execution from kernel
 2. **Register Setup** - Initialize registers per calling convention
@@ -905,8 +905,8 @@ int main() {
 
 **Steps:**
 
-1. Create `programs/string_test.c` with above code
-2. Add to [programs/CMakeLists.txt](../programs/CMakeLists.txt)
+1. Create `userspace/bin/string_test.c` with above code
+2. Add to [userspace/bin/CMakeLists.txt](../userspace/bin/CMakeLists.txt)
 3. Build: `make string_test`
 4. Run in MentOS: `/bin/string_test`
 5. **Bonus:** Implement your own `strlen()` function and compare performance!

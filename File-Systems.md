@@ -441,7 +441,7 @@ mkdir("/home/user/newfolder", 0755);
 
 **Goal:** Write a program that creates, reads, and modifies files.
 
-**Program - programs/file_demo.c:**
+**Program - userspace/bin/file_demo.c:**
 
 ```c
 #include <stdio.h>
@@ -507,7 +507,7 @@ int main() {
 **Build and Run:**
 
 ```bash
-# Add to programs/CMakeLists.txt
+# Add to userspace/bin/CMakeLists.txt
 # In MentOS:
 /bin/file_demo
 /bin/ls -l /tmp/test*   # Verify files created
@@ -518,7 +518,7 @@ int main() {
 
 **Goal:** Create directories and list their contents.
 
-**Program - programs/dir_ops.c:**
+**Program - userspace/bin/dir_ops.c:**
 
 ```c
 #include <stdio.h>
@@ -572,7 +572,7 @@ int main() {
 
 **Goal:** Learn about inodes and how hard links work.
 
-**Program - programs/hardlink_demo.c:**
+**Program - userspace/bin/hardlink_demo.c:**
 
 ```c
 #include <stdio.h>
@@ -646,7 +646,7 @@ int main() {
 
 **Goal:** Use system calls to interact with the filesystem directly.
 
-**Program - programs/rawio.c:**
+**Program - userspace/bin/rawio.c:**
 
 ```c
 #include <stdio.h>

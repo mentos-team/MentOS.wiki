@@ -166,7 +166,7 @@ Let's write a simple program that directly uses a syscall without libc wrappers 
 
 ### Example: Direct Syscall to Write
 
-Create [programs/syscall_demo.c](../programs/syscall_demo.c):
+Create [userspace/bin/syscall_demo.c](../userspace/bin/syscall_demo.c):
 
 ```c
 // Direct syscall demo - no libc needed (except for _start)
@@ -217,7 +217,7 @@ void _start(void)
 
 ### Build and Test
 
-Add to [programs/CMakeLists.txt](../programs/CMakeLists.txt):
+Add to [userspace/bin/CMakeLists.txt](../userspace/bin/CMakeLists.txt):
 
 ```cmake
 add_executable(syscall_demo syscall_demo.c)
@@ -603,7 +603,7 @@ static uintptr_t syscall_table[SYSCALL_NUMBER] = {
 };
 ```
 
-**Step 4: Add libc wrapper** in [libc/inc/unistd.h](../libc/inc/unistd.h):
+**Step 4: Add libc wrapper** in [lib/inc/unistd.h](../lib/inc/unistd.h):
 
 ```c
 /// Get greeting from kernel
@@ -613,7 +613,7 @@ static uintptr_t syscall_table[SYSCALL_NUMBER] = {
 int hello(char *buffer, size_t size);
 ```
 
-And in [libc/src/unistd/hello.c](../libc/src/unistd/hello.c):
+And in [lib/src/unistd/hello.c](../lib/src/unistd/hello.c):
 
 ```c
 #include <unistd.h>
@@ -643,7 +643,7 @@ int hello(char *buffer, size_t size)
 }
 ```
 
-**Step 5: Test it!** Create [programs/hello_test.c](../programs/hello_test.c):
+**Step 5: Test it!** Create [userspace/bin/hello_test.c](../userspace/bin/hello_test.c):
 
 ```c
 #include <unistd.h>
@@ -883,7 +883,7 @@ MentOS implements 60+ POSIX syscalls. Here's a categorized reference.
 
 **Steps:**
 
-1. Create `programs/raw_syscall.c`:
+1. Create `userspace/bin/raw_syscall.c`:
 
 ```c
 // Minimal program that writes without libc
@@ -1062,8 +1062,8 @@ printk("syscall fork called\n");
 - [mentos/src/process/](../mentos/src/process/) - Process management syscalls
 - [mentos/src/fs/](../mentos/src/fs/) - Filesystem syscalls
 - [mentos/src/ipc/](../mentos/src/ipc/) - IPC syscalls
-- [libc/inc/](../libc/inc/) - POSIX API headers
-- [libc/src/](../libc/src/) - Syscall wrappers
+- [lib/inc/](../lib/inc/) - POSIX API headers
+- [lib/src/](../lib/src/) - Syscall wrappers
 
 **External References:**
 

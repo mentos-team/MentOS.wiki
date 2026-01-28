@@ -1024,7 +1024,7 @@ int main() {
 
 **Goal:** Use semaphores to synchronize a producer and consumer process.
 
-**Program - programs/semaphore_test.c:**
+**Program - userspace/bin/semaphore_test.c:**
 
 ```c
 #include <stdio.h>
@@ -1100,7 +1100,7 @@ int main() {
 **Build and Run:**
 
 ```bash
-# Add to programs/CMakeLists.txt
+# Add to userspace/bin/CMakeLists.txt
 # Run in MentOS
 /bin/semaphore_test
 ```
@@ -1111,7 +1111,7 @@ int main() {
 
 **Goal:** Use shared memory to efficiently share large data between processes.
 
-**Program - programs/shm_array.c:**
+**Program - userspace/bin/shm_array.c:**
 
 ```c
 #include <stdio.h>
@@ -1186,7 +1186,7 @@ int main() {
 
 **Goal:** Use message queues to distribute work to multiple workers.
 
-**Program - programs/job_queue.c:**
+**Program - userspace/bin/job_queue.c:**
 
 ```c
 #include <stdio.h>
@@ -1291,7 +1291,7 @@ int main() {
 
 **Goal:** Use IPC primitives to build a thread-safe shared counter.
 
-**Program - programs/counter.c:**
+**Program - userspace/bin/counter.c:**
 
 ```c
 #include <stdio.h>

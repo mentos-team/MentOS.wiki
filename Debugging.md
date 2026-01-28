@@ -458,7 +458,7 @@ pr_info("Operation took %llu cycles\n", end - start);
 
 **Goal:** Use GDB to find and fix a crash.
 
-**Buggy Program - programs/buggy_segfault.c:**
+**Buggy Program - userspace/bin/buggy_segfault.c:**
 
 ```c
 #include <stdio.h>
@@ -504,7 +504,7 @@ int main(int argc, char *argv[]) {
 
 **Goal:** Use kernel logging to trace execution.
 
-**Program - programs/trace_demo.c:**
+**Program - userspace/bin/trace_demo.c:**
 
 ```c
 #include <stdio.h>
@@ -542,7 +542,7 @@ make qemu-gdb
 
 **Goal:** Inspect complex data structures in GDB.
 
-**Program - programs/debug_struct.c:**
+**Program - userspace/bin/debug_struct.c:**
 
 ```c
 #include <stdio.h>
@@ -588,7 +588,7 @@ int main() {
 
 **Goal:** Detect memory errors (uninitialized, leaks, etc.).
 
-**Buggy Program - programs/memory_bug.c:**
+**Buggy Program - userspace/bin/memory_bug.c:**
 
 ```c
 #include <stdio.h>

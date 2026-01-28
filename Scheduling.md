@@ -433,7 +433,7 @@ To add your own scheduler:
 
 **Goal:** See which processes are scheduled and their CPU time.
 
-**Program - programs/sched_observer.c:**
+**Program - userspace/bin/sched_observer.c:**
 
 ```c
 #include <stdio.h>
@@ -495,7 +495,7 @@ int main() {
 
 **Goal:** Count how many times your process is rescheduled.
 
-**Program - programs/context_count.c:**
+**Program - userspace/bin/context_count.c:**
 
 ```c
 #include <stdio.h>
@@ -542,7 +542,7 @@ int main() {
 
 **Goal:** Demonstrate how high-priority processes get more CPU time.
 
-**Program - programs/priority_test.c:**
+**Program - userspace/bin/priority_test.c:**
 
 ```c
 #include <stdio.h>
@@ -631,7 +631,7 @@ int main() {
 
 **Goal:** See how preemption works in real-time.
 
-**Program - programs/preemption_demo.c:**
+**Program - userspace/bin/preemption_demo.c:**
 
 ```c
 #include <stdio.h>
