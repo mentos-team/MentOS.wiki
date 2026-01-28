@@ -1,5 +1,3 @@
-# Running MentOS
-
 Learn how to boot and interact with MentOS.
 
 ## Quick Start (QEMU)
