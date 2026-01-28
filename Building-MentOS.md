@@ -15,6 +15,7 @@ make
 ```
 
 This will compile:
+
 - The bootloader
 - The kernel
 - The C library
@@ -59,6 +60,7 @@ make filesystem
 ```
 
 Creates `build/rootfs.img` (32MB EXT2 filesystem image) with:
+
 - Compiled programs in `/bin`
 - Test programs in `/bin/tests`
 - Configuration files from `filesystem/`
@@ -93,6 +95,7 @@ ccmake ..
 ```
 
 Navigate options with arrow keys:
+
 - Press `Enter` to edit a value
 - Press `c` to configure
 - Press `g` to generate and exit
@@ -164,7 +167,7 @@ make mentos_documentation            # Generate docs
 
 After building, you'll find:
 
-```
+```bash
 build/
 ├── mentos/
 │   ├── bootloader.bin     ← Final bootable binary
