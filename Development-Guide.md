@@ -1,5 +1,3 @@
-# Development Guide
-
 Learn how to add new programs and features to MentOS.
 
 ## Adding a New Program
