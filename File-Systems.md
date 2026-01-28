@@ -1,539 +1,418 @@
-This page covers the Virtual File System (VFS) layer and supported filesystem implementations.
+# File Systems in MentOS
 
-## Overview
+This page teaches you how MentOS manages files and directories on disk.
 
-MentOS implements a Virtual File System abstraction that supports multiple filesystem types:
+**Important:** All code references point to the actual MentOS source code. Explore these files in `kernel/src/fs/` and `kernel/inc/fs/` to understand how MentOS implements file systems.
 
-- **EXT2** - Primary persistent filesystem on disk
-- **ProcFS** - Virtual filesystem at /proc with process information
-- **Pipes** - Named and unnamed pipes for IPC
+## The Problem: How Do We Store Files?
 
-**Key Files:**
+**Scenario:** You write a file `myfile.txt` to disk. Then you turn off the computer. When you turn it back on, the file is still there.
 
-- `kernel/inc/fs/vfs.h` - VFS abstraction layer
-- `kernel/src/fs/vfs.c` - VFS implementation
-- `kernel/src/fs/ext2.c` - EXT2 filesystem driver
-- `kernel/src/fs/procfs.c` - Process filesystem
-- `kernel/src/fs/pipe.c` - Pipe implementation
-- `kernel/src/fs/namei.c` - Path name resolution
-- `kernel/src/fs/fcntl.c` - File control
-- `kernel/src/fs/ioctl.c` - Device control
-- `kernel/src/fs/vfs.c` - VFS core
+**Question:** How does the computer remember where `myfile.txt` is? What's the structure on disk?
 
-## Virtual File System Architecture
+**Answer:** A **filesystem** - a way to organize data on disk into files and folders.
 
-The VFS abstracts filesystem operations:
+## The Three Layers of File I/O
 
-```
-User Programs
-     ↓
-POSIX API (open, read, write, etc.)
-     ↓
-VFS Layer (vfs.h/vfs.c)
-  ├─ File descriptors
-  ├─ Superblocks (mount points)
-  ├─ Inodes (files/directories)
-  ├─ Directory entries
-  └─ Generic file operations
-     ↓
-Filesystem Implementations
-  ├─ EXT2 Driver
-  ├─ ProcFS Driver
-  └─ Pipe Driver
-     ↓
-Hardware/Block Device (ATA disk, RAM, etc.)
+MentOS uses three layers (like a sandwich):
+
+```text
+┌─────────────────────────────────────┐
+│  User Programs (ring 3)             │
+│  printf("Hello");                   │
+│  read(fd, buf, 10);                 │
+│  write(fd, "data", 4);              │
+├─────────────────────────────────────┤
+│  VFS Layer (kernel)                 │
+│  "I don't care HOW you store files" │
+│  Just provide: open, read, write    │
+│  Works with ANY filesystem          │
+├─────────────────────────────────────┤
+│  Filesystem Drivers                 │
+│  EXT2: "Here's how WE do it"        │
+│  ProcFS: "And here's how WE do it"  │
+└─────────────────────────────────────┘
+        ↓
+    Hard Disk
 ```
 
-## VFS Data Structures
+**Key Idea:** The VFS (Virtual File System) is a **plug-and-play interface**. Add a new filesystem? Just implement the VFS interface!
 
-### File (vfs_file_t)
+## 1. The VFS Layer - "The Adapter"
 
-Represents an open file instance:
+### What is the VFS?
+
+The VFS is a **layer of abstraction** that says: "I don't care if you're using EXT2, FAT32, or a USB drive. You all must support the same interface."
+
+**Implementation:** `kernel/src/fs/vfs.c` and `kernel/inc/fs/vfs.h`
+
+### Key VFS Data Structures
+
+Think of these as "handles" to files and directories:
+
+#### **File Descriptor (fd)**
+```text
+When you do: fd = open("/home/user/file.txt", O_RDONLY)
+
+The kernel creates:
+┌─────────────────────────────────┐
+│ File Descriptor (fd = 3)        │
+├─────────────────────────────────┤
+│ • File position: 0              │
+│ • Open flags: O_RDONLY          │
+│ • Points to: inode of file.txt  │
+│ • Points to: directory entry    │
+└─────────────────────────────────┘
+     ↓
+   Inode (in-memory representation of file metadata)
+     ↓
+   Disk (where actual data lives)
+```
+
+**Real analogy:** Like a bookmark in a book. The fd tells you WHERE YOU ARE in the file (position = page 5).
+
+#### **Inode (index node)**
+```text
+Every file/directory has an INODE that stores:
+  • File type (regular file, directory, symlink, device)
+  • Permissions (rwxrwxrwx)
+  • Owner (user ID, group ID)
+  • Size in bytes
+  • Timestamps (created, modified, accessed)
+  • WHERE ON DISK is the file data?
+
+Inode does NOT store the filename!
+```
+
+**Real analogy:** Like a library card catalog entry. It describes WHAT a file is, but not its name or location.
+
+#### **Directory Entry (dentry)**
+```text
+Maps FILENAME to INODE:
+  "file.txt" → inode #12345
+  "folder/" → inode #12346
+  ".." → inode #12340 (parent)
+```
+
+**Real analogy:** Like page 5 in the phone book: "Smith, John" → phone number "555-1234"
+
+### How open() Works Under the Hood
+
+```text
+fd = open("/home/user/file.txt", O_RDONLY)
+
+1. PARSE PATH: /home/user/file.txt
+   Start at root inode (inode #2)
+   │
+   ├─ Directory lookup: "home"
+   │  └─ Read root inode → find "home" entry → get inode #1000
+   │
+   ├─ Directory lookup: "user"  
+   │  └─ Read inode #1000 → find "user" entry → get inode #1001
+   │
+   └─ Directory lookup: "file.txt"
+      └─ Read inode #1001 → find "file.txt" entry → get inode #1002
+
+2. GET INODE METADATA from disk (inode #1002)
+   • Size: 150 bytes
+   • Permissions: rw-r--r--
+   • Owner: uid 1000
+   • Data blocks on disk: 256, 257, 258
+
+3. CREATE FILE DESCRIPTOR
+   allocate fd = 3 (first free slot)
+   fd[3].position = 0
+   fd[3].inode = inode #1002
+   fd[3].flags = O_RDONLY
+
+4. RETURN 3 to user
+```
+
+**Result:** When user calls `read(3, buf, 10)`, kernel knows exactly which file to read!
+
+### How read() Works
 
 ```c
-typedef struct vfs_file {
-    vfs_inode_t *ino;           // Associated inode
-    vfs_dentry_t *dentry;       // Directory entry
-    unsigned long f_pos;        // Current read/write position
-    int f_flags;                // Open flags (O_RDONLY, O_WRONLY, etc.)
-    mode_t f_mode;              // File mode/permissions
-    struct file_operations *f_ops;  // Filesystem-specific operations
-    void *private_data;         // Filesystem-specific data
-} vfs_file_t;
+ssize_t n = read(3, buf, 10);  // Read 10 bytes from fd #3
+```
 
-// File operations
-struct file_operations {
-    ssize_t (*read)(vfs_file_t *file, void *buf, size_t count);
-    ssize_t (*write)(vfs_file_t *file, const void *buf, size_t count);
-    off_t (*lseek)(vfs_file_t *file, off_t offset, int whence);
-    int (*ioctl)(vfs_file_t *file, unsigned int cmd, unsigned long arg);
+```text
+1. Kernel looks up fd #3
+   → Gets inode #1002
+   → Knows position = 0
+
+2. Kernel calculates which DISK BLOCK to read
+   • File position = 0
+   • Block size = 4096 bytes
+   • Need byte 0-9
+   → Those are in block #256 on disk
+
+3. Kernel reads block #256 from disk
+   → Gets 4096 bytes
+
+4. Kernel copies bytes 0-9 to user buffer
+   buf = "Hello file"  ← user gets this
+
+5. Kernel updates position
+   fd[3].position = 10
+
+6. RETURN 10 (bytes read)
+```
+
+**MentOS Implementation:**
+- Path parsing: `kernel/src/fs/namei.c` (name to inode lookup)
+- File descriptor management: `kernel/src/fs/vfs.c`
+- Read/write operations: `kernel/src/fs/vfs.c`
+
+## 2. EXT2 Filesystem - "How Data Lives on Disk"
+
+### What is EXT2?
+
+EXT2 is a specific **filesystem implementation**. It says: "Here's HOW I organize data on this disk."
+
+**Implementation:** `kernel/src/fs/ext2.c`
+
+### Disk Layout
+
+Think of a disk like a filing cabinet:
+
+```text
+┌─────────────────────────────────────────┐
+│ Boot Sector (1 block) [How to boot OS]  │
+├─────────────────────────────────────────┤
+│ Superblock (1 block) [Disk metadata]    │
+├─────────────────────────────────────────┤
+│ Inode Bitmap (several blocks)           │
+│ [Which inodes are used? (bitmap)]       │
+├─────────────────────────────────────────┤
+│ Block Bitmap (several blocks)           │
+│ [Which disk blocks are used?]           │
+├─────────────────────────────────────────┤
+│ Inode Table (many blocks)               │
+│ [Inode #1, #2, #3, ... metadata]        │
+├─────────────────────────────────────────┤
+│ Data Blocks (bulk of disk)              │
+│ [Actual file contents]                  │
+└─────────────────────────────────────────┘
+```
+
+### Key Concept: The Inode
+
+On disk, each **inode** is 128 bytes and contains:
+
+```c
+struct ext2_inode {
+    uint16_t i_mode;           // File type + permissions
+    uint16_t i_uid;            // Owner user ID
+    uint32_t i_size;           // File size in bytes
+    uint32_t i_atime;          // Last access time
+    uint32_t i_ctime;          // Creation time
+    uint32_t i_mtime;          // Modification time
+    uint16_t i_gid;            // Owner group ID
+    uint16_t i_links_count;    // Hard link count
+    uint32_t i_blocks;         // Disk blocks used
+    uint32_t i_flags;          // Special flags
+    
+    // MOST IMPORTANT: Where is the file data on disk?
+    uint32_t i_block[15];      // "Block pointers" (see next section)
 };
 ```
 
-### Inode (vfs_inode_t)
+### Block Pointers: How Does EXT2 Find File Data?
 
-Represents a file or directory metadata:
+This is the clever part!
+
+Each inode has **15 block pointers**:
+- `i_block[0-11]` = Direct pointers (point directly to data blocks)
+- `i_block[12]` = Indirect pointer (points to block of pointers)
+- `i_block[13]` = Double indirect
+- `i_block[14]` = Triple indirect
+
+**Example: Reading a small file (5KB)**
+
+```text
+File: myfile.txt (5KB = 1.25 blocks, rounded to 2 blocks)
+
+Inode #42:
+  i_size = 5120
+  i_block[0] = 1000  ← Block 1000 on disk
+  i_block[1] = 1001  ← Block 1001 on disk
+  i_block[2-14] = 0  ← Unused
+
+When reading bytes 0-5119:
+1. Check inode #42
+2. See that data is in blocks 1000-1001
+3. Read block 1000 (4096 bytes) → get bytes 0-4095
+4. Read block 1001 (1024 bytes) → get bytes 4096-5119
+5. Done!
+```
+
+**Example: Reading a huge file (5MB)**
+
+```text
+File: bigfile.bin (5MB)
+
+Inode #50:
+  i_size = 5242880
+  i_block[0-11] = 2000, 2001, 2002, ...  (12 direct blocks = 48KB)
+  i_block[12] = 5000  ← Indirect block!
+
+When we need block #1000 in the file:
+1. Calculate: block 1000 is beyond direct pointers
+2. Read "indirect block" #5000 from disk
+3. It contains: [3000, 3001, 3002, 3003, ...]
+   Each entry is a block pointer!
+4. From that, get pointer to actual block
+5. Read that block
+6. Done!
+```
+
+**Why this design?**
+- Small files: Fast! Use direct pointers
+- Large files: Works! Use indirect pointers
+- Huge files: Still works! Use double/triple indirect
+
+### Directory Entries on Disk
+
+Directories are just files that store directory entries:
+
+```text
+Directory /home/user/ (stored as a file on disk)
+
+Bytes:  Data
+────────────────────────────────────────────
+0-3:    12345 (inode of "desktop")
+4-255:  "desktop\0" + padding
+
+256-259: 12346 (inode of "documents")
+260-383: "documents\0" + padding
+
+384-387: 12347 (inode of "file.txt")
+388-415: "file.txt\0" + padding
+```
+
+When kernel does `ls /home/user/`:
+1. Open inode of `/home/user/` (it's a directory)
+2. Read its data blocks (which contain directory entries)
+3. Parse entries: filename → inode → lookup inode metadata
+4. Print: `file.txt (12347, 5KB, rw-r--r--, Jan 15 14:30)`
+
+## 3. Other Filesystems
+
+### ProcFS - "The Virtual Filesystem"
+
+**Location:** `kernel/src/fs/procfs.c`
+
+ProcFS is **not on disk** - it's **generated on-the-fly** by the kernel.
+
+```text
+/proc/1/status        ← Created on-demand by kernel
+  Returns: Process 1's status as a "file"
+
+/proc/meminfo         ← Shows system memory stats
+  Generated by: kernel/src/fs/procfs.c
+
+/proc/filesystems     ← Lists available filesystems
+```
+
+**Example:** When user reads `/proc/1/status`:
+1. Kernel sees: "Oh, this is a procfs file"
+2. Kernel calls: procfs_read_status()
+3. Function returns: Current process status as bytes
+4. User reads: "State: S (sleeping)\nPPID: 1\n..."
+
+**Why?** Provides Unix-style interface to kernel data without storing anything on disk!
+
+### Pipes - "Files That Connect Processes"
+
+**Location:** `kernel/src/fs/pipe.c`
+
+A pipe is a special "file" that two processes use to communicate:
+
+```bash
+$ cat bigfile.txt | grep "error"
+```
+
+```text
+cat process              grep process
+    │                        │
+    ├─ Write to pipe    ─────┤
+    │  (data flows)     ─────┤
+    ├─ "line1"              │ Read from pipe
+    ├─ "error line"         │ ← grep gets this
+    ├─ "line3"              │
+    └─ EOF                  │ Done reading
+```
+
+**Implementation:** `kernel/src/fs/pipe.c` - Creates a buffer that connects two file descriptors
+
+## Filesystem Operations Summary
+
+### Creating a File
 
 ```c
-typedef struct vfs_inode {
-    ino_t i_ino;                // Inode number (unique per filesystem)
-    mode_t i_mode;              // Type (regular, directory, symlink) + permissions
-    nlink_t i_nlink;            // Hard link count
-    uid_t i_uid;                // Owner user ID
-    gid_t i_gid;                // Owner group ID
-    off_t i_size;               // File size in bytes
-    time_t i_atime;             // Last access time
-    time_t i_mtime;             // Last modification time
-    time_t i_ctime;             // Last inode change time
-    unsigned long i_blocks;     // Number of disk blocks
-    unsigned long i_blksize;    // Preferred I/O block size
-    struct inode_operations *i_ops;
-    void *i_sb;                 // Pointer to superblock
-    void *i_private;            // Filesystem-specific data
-} vfs_inode_t;
-
-// Inode operations
-struct inode_operations {
-    int (*mkdir)(vfs_inode_t *dir, const char *name, mode_t mode);
-    int (*rmdir)(vfs_inode_t *dir, const char *name);
-    int (*unlink)(vfs_inode_t *dir, const char *name);
-    vfs_inode_t *(*lookup)(vfs_inode_t *dir, const char *name);
-};
+fd = open("/home/user/newfile.txt", O_CREAT | O_WRONLY, 0644);
 ```
 
-### Superblock (super_block_t)
+**Behind the scenes:**
+1. Parse path → navigate to `/home/user/` directory inode
+2. Call EXT2 driver: "Create new inode"
+3. Inode allocated → added to inode table on disk
+4. Add directory entry: "newfile.txt" → inode #12345
+5. Write inode and directory entry changes back to disk
+6. Return fd pointing to new inode
 
-Represents a mounted filesystem:
+### Deleting a File
 
 ```c
-typedef struct super_block {
-    dev_t s_dev;                // Device identifier
-    unsigned long s_blocksize;  // Filesystem block size
-    vfs_inode_t *root;          // Root inode of filesystem
-    list_head_t s_list;         // List of superblocks
-    file_system_type_t *s_type; // Filesystem type operations
-    void *s_fs_info;            // Filesystem-specific data
-} super_block_t;
+unlink("/home/user/oldfile.txt");
 ```
 
-### Directory Entry (vfs_dentry_t)
-
-Represents a filename and link to inode:
-
-```c
-typedef struct vfs_dentry {
-    char *d_name;               // Filename
-    vfs_inode_t *d_inode;       // Inode pointer
-    vfs_dentry_t *d_parent;     // Parent directory
-    list_head_t d_child;        // Child entries
-    list_head_t d_sibling;      // Siblings in parent
-} vfs_dentry_t;
-```
-
-## File Operations
-
-### Opening Files
-
-**sys_open() - Open or create file**
-
-```c
-int fd = open("/path/to/file", O_RDONLY | O_CREAT, 0644);
-```
-
-**Open Flags:**
-
-- `O_RDONLY` - Read-only
-- `O_WRONLY` - Write-only
-- `O_RDWR` - Read and write
-- `O_CREAT` - Create if doesn't exist
-- `O_EXCL` - Fail if exists (with O_CREAT)
-- `O_TRUNC` - Truncate to zero length
-- `O_APPEND` - Append to end
-
-**Mode Bits (for O_CREAT):**
-
-- `0644` - rw-r--r-- (user read/write, others read)
-- `0755` - rwxr-xr-x (user all, others read/execute)
-
-**VFS Internals:**
-
-```
-open("/home/user/file.txt", O_RDONLY, 0)
-  ↓
-1. Parse path: /home/user/file.txt
-   - Root inode: get_root_inode()
-   - Look up "home" in root
-   - Look up "user" in /home
-   - Look up "file.txt" in /home/user
-   
-2. Get inode for file.txt
-
-3. Create file descriptor table entry
-   - Allocate struct vfs_file
-   - Set position to 0
-   - Link to inode
-   - Add to process's fd table
-
-4. Return file descriptor (fd ≥ 3)
-```
-
-### Reading and Writing
-
-**read() - Read data**
-
-```c
-ssize_t n = read(fd, buf, 100);
-```
-
-**write() - Write data**
-
-```c
-ssize_t n = write(fd, "Hello", 5);
-```
-
-**File Position:**
-
-- Maintains position in each open file instance
-- Automatically advances after read/write
-- Can be changed with lseek()
+**Behind the scenes:**
+1. Parse path → find inode #54321
+2. Remove directory entry "oldfile.txt"
+3. Mark inode as free in inode bitmap
+4. If no other hard links exist, free its data blocks
+5. Mark data blocks as free in block bitmap
+6. Write changes back to disk
 
 ### Directory Operations
+
+```c
+mkdir("/home/user/newfolder", 0755);
+```
+
+**Behind the scenes:**
+1. Create new inode (type=directory)
+2. Create directory entries within it:
+   - "." → self inode
+   - ".." → parent inode
+3. Add entry in parent directory
+4. Write to disk
+
+## Key Files to Explore
+
+- `kernel/src/fs/vfs.c` - VFS core operations
+- `kernel/src/fs/ext2.c` - EXT2 filesystem implementation
+- `kernel/src/fs/namei.c` - Path name resolution
+- `kernel/src/fs/procfs.c` - Virtual procfs
+- `kernel/src/fs/pipe.c` - Pipes for IPC
+- `kernel/inc/fs/vfs.h` - VFS data structures
+- `kernel/inc/fs/ext2.h` - EXT2 on-disk format
+- `lib/inc/fcntl.h` - File control flags
+- `lib/inc/sys/stat.h` - File metadata structures
+
+## Further Reading
+
+- [[Architecture]] - Overall system structure
+- [[Kernel]] - Kernel subsystems
+- [[System Calls]] - File-related syscalls (open, read, write, mkdir, etc.)
+- [[Userspace Programs]] - Programs that use files
+
+---
+
+**Key takeaway:** Files are just organized data on disk. The VFS abstracts the details, letting kernels support many filesystems. EXT2 shows how one filesystem organizes inodes and blocks to store everything efficiently!
 
 **Directory Listing (getdents)**
 
 ```c
-struct dirent {
-    ino_t d_ino;           // Inode number
-    unsigned short d_reclen;   // Record length
-    unsigned short d_namlen;   // Name length
-    char d_name[256];      // Filename
-};
-
-ssize_t n = getdents(fd, dirp, bufsize);
-```
-
-## EXT2 Filesystem
-
-EXT2 (Second Extended Filesystem) is the primary persistent storage filesystem.
-
-**Key Files:**
-
-- `kernel/src/fs/ext2.c` - EXT2 implementation
-
-### Disk Layout
-
-```
-Boot Block | Superblock | Group 0 | Group 1 | ... | Data Blocks
-1 block    | 1 block    | ...     | ...     |     |
-```
-
-**Superblock (1024 bytes):**
-
-```c
-struct ext2_superblock {
-    uint32_t s_inodes_count;           // Total inodes
-    uint32_t s_blocks_count;           // Total blocks
-    uint32_t s_r_blocks_count;         // Reserved blocks
-    uint32_t s_free_blocks_count;      // Free blocks
-    uint32_t s_free_inodes_count;      // Free inodes
-    uint32_t s_first_data_block;       // First block number
-    uint32_t s_log_block_size;         // Log2(block size) - 10
-    uint32_t s_log_frag_size;          // Log2(fragment size)
-    uint32_t s_blocks_per_group;       // Blocks per group
-    uint32_t s_frags_per_group;        // Fragments per group
-    uint32_t s_inodes_per_group;       // Inodes per group
-    uint32_t s_mtime;                  // Mount time
-    uint32_t s_wtime;                  // Write time
-    uint16_t s_mnt_count;              // Mount count
-    uint16_t s_max_mnt_count;          // Max mounts before fsck
-    // ... more fields
-};
-```
-
-**Block Group Descriptor:**
-
-```c
-struct ext2_group_desc {
-    uint32_t bg_block_bitmap;      // Block bitmap block
-    uint32_t bg_inode_bitmap;      // Inode bitmap block
-    uint32_t bg_inode_table;       // Inode table start block
-    uint16_t bg_free_blocks_count; // Free blocks in group
-    uint16_t bg_free_inodes_count; // Free inodes in group
-    uint16_t bg_used_dirs_count;   // Directories in group
-};
-```
-
-**Inode (128 bytes):**
-
-```c
-struct ext2_inode {
-    uint16_t i_mode;           // Type and permissions
-    uint16_t i_uid;            // User ID
-    uint32_t i_size;           // File size
-    uint32_t i_atime;          // Access time
-    uint32_t i_ctime;          // Creation/change time
-    uint32_t i_mtime;          // Modification time
-    uint32_t i_dtime;          // Deletion time
-    uint16_t i_gid;            // Group ID
-    uint16_t i_links_count;    // Hard link count
-    uint32_t i_blocks;         // Blocks used
-    uint32_t i_flags;          // Flags
-    uint32_t i_osd1;           // OS dependent
-    uint32_t i_block[15];      // 12 direct + 3 indirect pointers
-    uint32_t i_generation;     // File version
-    uint32_t i_file_acl;       // Extended attributes
-    uint32_t i_dir_acl;        // Directory ACL
-    uint32_t i_faddr;          // Fragment address
-    uint32_t i_osd2[3];        // OS dependent
-};
-```
-
-**Block Addressing:**
-
-- First 12 entries (i_block[0-11]): Direct block pointers
-- Entry 12 (i_block[12]): Indirect block (points to block of pointers)
-- Entry 13 (i_block[13]): Double indirect
-- Entry 14 (i_block[14]): Triple indirect
-
-### Directory Entries
-
-```c
-struct ext2_dir_entry {
-    uint32_t inode;           // Inode number
-    uint16_t rec_len;         // Record length (multiple of 4)
-    uint8_t name_len;         // Name length
-    uint8_t file_type;        // File type (regular, dir, symlink, etc.)
-    char name[EXT2_NAME_LEN]; // Filename
-};
-```
-
-**File Types:**
-
-- 0 - Unknown
-- 1 - Regular file
-- 2 - Directory
-- 3 - Character device
-- 4 - Block device
-- 5 - Named pipe (FIFO)
-- 6 - Socket
-- 7 - Symbolic link
-
-### File Attributes
-
-Stored in inode `i_mode`:
-
-**Type bits (top 4 bits):**
-
-- 0x8000 - Regular file
-- 0x4000 - Directory
-- 0xA000 - Symbolic link
-
-**Permission bits (bottom 9 bits):**
-
-- 0700 - User permissions (rwx)
-- 0070 - Group permissions (rwx)
-- 0007 - Other permissions (rwx)
-
-## ProcFS - Process Filesystem
-
-ProcFS provides a window into kernel data structures through the filesystem.
-
-**Key Files:**
-
-- `kernel/src/fs/procfs.c` - ProcFS implementation
-
-### /proc Directory Structure
-
-```
-/proc/
-├── uptime          - System uptime
-├── version         - Kernel version
-├── cpuinfo         - CPU information
-├── loadavg         - Load average
-├── meminfo         - Memory information
-├── modules         - Loaded modules
-├── [PID]/          - Process directories
-│   ├── cmdline     - Command line
-│   ├── cwd         - Current working directory (symlink)
-│   ├── exe         - Executable (symlink)
-│   ├── environ     - Environment variables
-│   ├── fd/         - File descriptors (symlinks)
-│   ├── maps        - Memory mappings
-│   ├── stat        - Process statistics
-│   └── status      - Process status
-├── [PID]/task/     - Thread directories
-└── self            - Link to current process
-```
-
-### Reading /proc Files
-
-```c
-int fd = open("/proc/uptime", O_RDONLY);
-char buf[256];
-read(fd, buf, 256);  // Read uptime in seconds
-```
-
-### Updating /proc on Demand
-
-Most /proc files are generated on-demand:
-
-```c
-// When user reads /proc/[PID]/stat:
-1. Kernel reads request
-2. Looks up process by PID
-3. Gathers statistics (CPU time, memory, etc.)
-4. Formats as text
-5. Returns to user
-```
-
-## Pipes
-
-Pipes provide unidirectional inter-process communication.
-
-**Creating a pipe:**
-
-```c
-int fds[2];
-pipe(fds);
-// fds[0] = read end
-// fds[1] = write end
-```
-
-**Usage Pattern:**
-
-```c
-int fds[2];
-pipe(fds);
-
-if (fork() == 0) {
-    // Child process - read from pipe
-    close(fds[1]);  // Close write end
-    char buf[256];
-    read(fds[0], buf, 256);
-    printf("Received: %s\n", buf);
-} else {
-    // Parent process - write to pipe
-    close(fds[0]);  // Close read end
-    write(fds[1], "Hello", 5);
-}
-```
-
-## File Synchronization
-
-**sync() - Flush all filesystems**
-
-```c
-sync();  // Writes all dirty data to disk
-```
-
-**fsync() - Sync specific file**
-
-```c
-fsync(fd);  // Syncs file to disk
-```
-
-**O_SYNC flag - Synchronous writes**
-
-```c
-fd = open("/file", O_WRONLY | O_SYNC);
-write(fd, data, size);  // Blocks until written to disk
-```
-
-## Mount Points
-
-The VFS maintains mount points:
-
-```
-Root Filesystem (/)
-├── /home          - EXT2 partition
-├── /proc          - ProcFS (virtual)
-└── /dev           - Device files
-```
-
-**Registering a filesystem:**
-
-```c
-// In kernel startup
-vfs_register_filesystem(&ext2_fs_type);
-vfs_register_superblock("root", "/", &ext2_fs_type, root_inode);
-```
-
-## Path Resolution
-
-The kernel resolves paths through successive lookups:
-
-```
-/home/user/file.txt
-  ↓
-1. Get root inode
-2. Look up "home" in root → inode_home
-3. Check inode_home is directory
-4. Look up "user" in inode_home → inode_user
-5. Check inode_user is directory
-6. Look up "file.txt" in inode_user → inode_file
-7. Return inode_file
-```
-
-**Symlink Following:**
-
-```
-/home/user/link → /home/data/file.txt
-  ↓
-1. Look up /home/user/link → symlink inode
-2. Read link target: /home/data/file.txt
-3. Continue lookup from /home/data/file.txt
-```
-
-## File Permissions
-
-File access check:
-
-```c
-bool can_access(inode_t *inode, int flags) {
-    uid_t uid = current->uid;
-    gid_t gid = current->gid;
-    mode_t mode = inode->i_mode;
-    
-    // Owner check
-    if (uid == inode->i_uid) {
-        return (mode & 0700) & flags;
-    }
-    // Group check
-    else if (gid == inode->i_gid) {
-        return (mode & 0070) & flags;
-    }
-    // Others check
-    else {
-        return (mode & 0007) & flags;
-    }
-}
-```
-
-## Extended Attributes
-
-EXT2 supports extended attributes for storing metadata:
-
-```c
-// Get extended attribute
-ssize_t len = getxattr("/path", "user.name", buf, bufsize);
-
-// Set extended attribute
-setxattr("/path", "user.name", value, len, 0);
-```
-
-## Creating a Filesystem
-
-**Using mtools (for building)**
-
-In the build process:
-
-```bash
-# Create EXT2 filesystem image
-dd if=/dev/zero of=rootfs.img bs=1024 count=16384
-mkfs.ext2 -F rootfs.img
-
-# Mount and populate
-mount -t ext2 rootfs.img /tmp/mnt
-cp programs /tmp/mnt/bin
-umount /tmp/mnt
-```
