@@ -1,5 +1,3 @@
-# Understanding the Kernel
-
 This page teaches you how the MentOS kernel works - the **brain of the operating system**.
 
 **Important:** All code examples and implementation details are from the actual MentOS kernel source code. You can explore these files in `kernel/` directory of the MentOS repository.
