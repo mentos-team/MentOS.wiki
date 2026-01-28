@@ -1,5 +1,3 @@
-# Understanding MentOS Architecture
-
 This page teaches you how MentOS is organized and why it's designed this way.
 
 **Important:** All file paths and source code references in this document point to the actual MentOS repository structure. You can explore these files in the MentOS source tree starting from the project root directory.
