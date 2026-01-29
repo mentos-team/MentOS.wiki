@@ -29,21 +29,22 @@ Program 3: Linked with whole kernel
 
 **Option 2 (Better): Separate libc and kernel**
 
+MentOS keeps libc separate from the kernel and **statically links** it into each userspace program:
+
 ```text
-Kernel: 5MB (just process/memory/files/IPC)
-libc: 1MB (strings, memory, I/O, formatting)
-Program 1: Linked with libc (1MB shared)
-Program 2: Linked with libc (1MB shared)
-Program 3: Linked with libc (1MB shared)
-→ Total: 8MB (single copy of libc, shared by all)
+Kernel: small and focused (process/memory/files/IPC)
+libc: user-mode library (strings, memory, I/O, formatting)
+Program 1: statically linked with libc
+Program 2: statically linked with libc
+Program 3: statically linked with libc
 ```
 
 **Benefits of separation:**
 
 - ✅ Smaller kernel (fewer bugs, easier to test)
-- ✅ Shared library (all programs use one copy)
-- ✅ Easier updates (fix libc bug without rebuilding kernel)
-- ✅ Standard interface (POSIX compatibility)
+- ✅ Clear boundary between kernel and userspace
+- ✅ Reusable userspace code (libc functions shared across programs)
+- ✅ Standard interface (POSIX-like compatibility)
 
 ## The Structure of libc
 
@@ -111,22 +112,25 @@ These are **thin wrappers** that:
 // lib/src/unistd/fork.c
 pid_t fork(void)
 {
-    // Call kernel's sys_fork
-    return (pid_t) syscall(SYS_fork);
+    long __res;
+    __inline_syscall_0(__res, fork);
+    __syscall_return(pid_t, __res);
 }
 
-// lib/src/sys/ipc.c  
-int semget(key_t key, int nsems, int semflg)
+// lib/src/sys/ipc.c
+long semget(key_t key, int nsems, int semflg)
 {
-    // Call kernel's sys_semget
-    return (int) syscall(SYS_semget, key, nsems, semflg);
+    long __res;
+    __inline_syscall_3(__res, semget, key, nsems, semflg);
+    __syscall_return(long, __res);
 }
 
 // lib/src/unistd/read.c
-ssize_t read(int fd, void *buf, size_t count)
+ssize_t read(int fd, void *buf, size_t nbytes)
 {
-    // Call kernel's sys_read
-    return (ssize_t) syscall(SYS_read, fd, buf, count);
+    long __res;
+    __inline_syscall_3(__res, read, fd, buf, nbytes);
+    __syscall_return(ssize_t, __res);
 }
 ```
 
@@ -142,32 +146,24 @@ When you run a program, here's what happens:
 2. Kernel jumps to _start (in crt0.S)
    ↓
 3. _start (assembly):
-   - Disable interrupts
-   - Initialize registers
-   - Set up stack
-   - Push command-line arguments
+   - Set EBP to 0
+   - Push pointer to main
+   - Call __libc_start_main
    ↓
-4. _start calls libc_start (in libc_start.c)
-   ↓
-5. libc_start:
-   - Initialize errno
-   - Set up signal handlers
-   - Initialize environment variables
+4. __libc_start_main (libc_start.c):
+   - Validate argc/argv/envp
+   - Set environ
    - Call main(argc, argv, envp)
    ↓
-6. Your main() runs
+5. main() returns exit code
    ↓
-7. main() returns exit code
-   ↓
-8. libc_start calls exit()
-   ↓
-9. Kernel terminates process
+6. _start issues int 0x80 exit syscall
 ```
 
 **Key source files:**
 
 - `lib/src/crt0.S` - Assembly entry point (_start)
-- `lib/src/libc_start.c` - Initialization before main()
+- `lib/src/libc_start.c` - `__libc_start_main` initialization before `main()`
 
 ## Memory Management: malloc and free
 
@@ -351,8 +347,8 @@ Every syscall in MentOS has:
 1. **Kernel declaration** - `kernel/inc/system/syscall.h`
 
    ```c
-   int sys_fork(void);
-   int sys_read(int fd, void *buf, size_t count);
+   pid_t sys_fork(pt_regs_t *f);
+   ssize_t sys_read(int fd, void *buf, size_t count);
    ```
 
 2. **libc wrapper** - `lib/src/unistd/<function>.c`
@@ -360,7 +356,9 @@ Every syscall in MentOS has:
    ```c
    pid_t fork(void)
    {
-       return syscall(SYS_FORK);
+       long __res;
+       __inline_syscall_0(__res, fork);
+       __syscall_return(pid_t, __res);
    }
    ```
 
@@ -388,14 +386,7 @@ Every syscall in MentOS has:
 
 ### Link with libc
 
-When compiling userspace programs:
-
-```bash
-gcc -c myprogram.c -o myprogram.o
-gcc myprogram.o -L/path/to/libc -lc -o myprogram
-```
-
-The `-lc` flag links with `libc.a`.
+MentOS programs are built via CMake and automatically linked against the in-tree `libc` target. If you build manually, make sure you link against the produced `libc` static library and use the same cross-compiler flags as the rest of the build.
 
 ## Directory Structure Reference
 
