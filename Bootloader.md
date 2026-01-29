@@ -4,10 +4,10 @@ The first code executed when MentOS starts.
 
 The bootloader is responsible for:
 
-1. **CPU Initialization** - Set up GDT, enable protected mode
-2. **Multiboot Handling** - Parse boot information from GRUB
-3. **Kernel Loading** - Load the embedded kernel binary into memory
-4. **Kernel Transfer** - Jump to kernel entry point (`kmain()`)
+1. **Minimal CPU setup** - Establish a stack and enter C code
+2. **Multiboot Handling** - Use the Multiboot header/info provided by GRUB/QEMU
+3. **Kernel Relocation & Paging** - Map low memory and relocate the embedded kernel ELF
+4. **Kernel Transfer** - Jump to the kernel entry point (`kmain()`)
 
 ## Location
 
@@ -17,7 +17,6 @@ boot/
 │   ├── boot.S         ← Assembly entry point
 │   ├── boot.c         ← Main bootloader logic
 │   └── multiboot.c    ← Multiboot spec handling
-├── inc/               ← Headers
 └── linker/
     ├── boot.lds       ← Bootloader linker script
     └── kernel.lds     ← Kernel linker script
@@ -28,24 +27,25 @@ boot/
 ### 1. BIOS/GRUB Loads Bootloader
 
 - BIOS or GRUB loads `bootloader.bin` into memory
-- Execution begins at `_start` (defined in `boot.S`)
+- Execution begins at `boot_entry` (defined in `boot.S`)
 
 ### 2. Assembly Entry (`boot.S`)
 
 ```asm
 ; boot/src/boot.S
-.section .text
-.global _start
-_start:
+section .text
+global boot_entry
+boot_entry:
     ; Disable interrupts
     cli
     
     ; Set up stack
     mov esp, stack_top
-    
-    ; Push multiboot info
-    push ebx  ; Multiboot info structure
-    push eax  ; Multiboot magic number
+
+    ; Pass arguments to boot_main(magic, header, esp)
+    push esp  ; initial stack pointer
+    push ebx  ; multiboot info structure
+    push eax  ; multiboot magic number
     
     ; Call C code
     call boot_main
@@ -61,41 +61,25 @@ _start:
 
 - Disables interrupts
 - Sets up stack pointer
-- Pushes multiboot magic and info pointer
+- Pushes boot parameters (magic, header, initial stack)
 - Calls `boot_main()`
 
 ### 3. Bootloader Main (`boot.c`)
 
-```c
-// boot/src/boot.c
-void boot_main(uint32_t multiboot_magic, multiboot_info_t *multiboot_info)
-{
-    // 1. Parse multiboot information
-    multiboot_read_info(multiboot_magic, multiboot_info);
-    
-    // 2. Set up GDT (Global Descriptor Table)
-    setup_gdt();
-    
-    // 3. Set up IDT (Interrupt Descriptor Table) - basic
-    setup_idt();
-    
-    // 4. Enable paging (virtual memory)
-    setup_paging();
-    
-    // 5. Load kernel binary (embedded in bootloader.bin)
-    load_kernel();
-    
-    // 6. Jump to kernel entry point
-    jump_to_kernel();
-}
-```
+In `boot/src/boot.c`, `boot_main()` performs the boot-time setup needed to transfer control to the kernel:
+
+- Builds a `boot_info_t` structure (kernel bounds, modules end, memory layout)
+- Sets up temporary paging mappings (identity-maps low memory and maps the kernel at its virtual base)
+- Relocates the embedded kernel ELF to its virtual addresses
+- Calls `boot_kernel(stack, entry, &boot_info)` to jump to the kernel
+
+**Note:** GDT/IDT setup happens later inside the kernel (see `kernel/src/descriptor_tables/`).
 
 ### 4. Transfer to Kernel
 
 ```c
-// Jump to kernel's kmain()
-void (*kernel_entry)() = (void(*)())KERNEL_ENTRY_POINT;
-kernel_entry();
+// In boot.S: boot_kernel(stack, entry, boot_info)
+// Sets ESP, pushes boot_info, and calls kernel entry
 ```
 
 ## Multiboot Specification
@@ -106,23 +90,23 @@ MentOS uses the Multiboot specification to be compatible with GRUB and other boo
 
 ```c
 // boot/src/boot.S
-.section .multiboot
+.section .multiboot_header
 .align 4
 multiboot_header:
-    .long MULTIBOOT_MAGIC
-    .long FLAGS
-    .long CHECKSUM
+    .long MULTIBOOT_HEADER_MAGIC
+    .long MULTIBOOT_HEADER_FLAGS
+    .long MULTIBOOT_CHECKSUM
 ```
 
 **Constants**:
 
-- `MULTIBOOT_MAGIC`: 0x1BADB002
-- `FLAGS`: Requested features
-- `CHECKSUM`: -(MAGIC + FLAGS)
+- `MULTIBOOT_HEADER_MAGIC`: 0x1BADB002
+- `MULTIBOOT_HEADER_FLAGS`: Requested features (page align + memory info)
+- `MULTIBOOT_CHECKSUM`: -(MAGIC + FLAGS)
 
 ### Multiboot Information
 
-Parsed in `multiboot_read_info()`:
+The bootloader receives a `multiboot_info_t` from GRUB (see `kernel/inc/multiboot.h`):
 
 ```c
 typedef struct multiboot_info {
@@ -145,115 +129,55 @@ typedef struct multiboot_info {
 - Loaded modules (if any)
 - Framebuffer information
 
-## GDT Setup
+## Boot-Time Paging
 
-The Global Descriptor Table (GDT) defines memory segments for protected mode.
+The bootloader builds temporary page tables that:
 
-```c
-// Set up GDT with kernel code/data segments
-gdt_entry_t gdt[GDT_SIZE];
+- Identity-map low memory (so the bootloader can keep running)
+- Map the kernel's virtual address range to its physical location
 
-// Null descriptor
-gdt[0] = {0, 0, 0, 0, 0, 0};
-
-// Kernel code segment (ring 0)
-gdt[1] = {0xFFFF, 0, 0, 0x9A, 0xCF, 0};
-
-// Kernel data segment (ring 0)
-gdt[2] = {0xFFFF, 0, 0, 0x92, 0xCF, 0};
-
-// User code segment (ring 3)
-gdt[3] = {0xFFFF, 0, 0, 0xFA, 0xCF, 0};
-
-// User data segment (ring 3)
-gdt[4] = {0xFFFF, 0, 0, 0xF2, 0xCF, 0};
-
-// Load GDT
-lgdt(&gdt_ptr);
-```
-
-**Segments**:
-
-- **Ring 0 (kernel)**: Full memory access, all instructions
-- **Ring 3 (user)**: Limited access, restricted instructions
-
-## Paging Setup
-
-Enable virtual memory with identity mapping:
-
-```c
-// Set up page directory and page tables
-page_directory[0] = &page_table[0] | 0x3; // Present, R/W
-
-// Identity map first 4MB (kernel)
-for (int i = 0; i < 1024; i++) {
-    page_table[i] = (i * 0x1000) | 0x3; // Present, R/W
-}
-
-// Load page directory
-asm volatile("mov %0, %%cr3" :: "r"(page_directory));
-
-// Enable paging
-uint32_t cr0;
-asm volatile("mov %%cr0, %0" : "=r"(cr0));
-cr0 |= 0x80000000; // PG bit
-asm volatile("mov %0, %%cr0" :: "r"(cr0));
-```
+This setup happens in `boot/src/boot.c` via `__setup_boot_paging()` and is enabled before jumping to the kernel.
 
 ## Build Process
 
 ### Compilation
 
+Use the CMake targets:
+
 ```bash
-# Compile bootloader sources
-gcc -c boot/src/boot.S -o build/boot/boot.o
-gcc -c boot/src/boot.c -o build/boot/boot.o
-
-# Compile kernel (separately)
-# ... kernel compilation ...
-
-# Embed kernel.bin as object
-objcopy -I binary -O elf32-i386 kernel.bin kernel.bin.o
-
-# Link bootloader + embedded kernel
-ld -T boot/linker/boot.lds boot/*.o kernel.bin.o -o bootloader.bin
+cd build
+make bootloader.bin
 ```
 
 ### Output
 
-**`build/mentos/bootloader.bin`**:
+**`build/mentos/bootloader.bin`** contains:
 
 - Bootloader code
-- Embedded `kernel.bin` (as data section)
-- Combined size: ~1.1MB
+- Embedded `kernel.bin` (as a linked binary blob)
 
 ## Linker Scripts
 
 ### Boot Linker Script (`boot.lds`)
 
-```ld
-ENTRY(_start)
+Key excerpts (see `boot/linker/boot.lds` for full script):
 
-SECTIONS
-{
-    . = 0x100000; /* Load at 1MB */
-    
-    .text : {
-        *(.multiboot)  /* Multiboot header first */
-        *(.text)       /* Code */
-    }
-    
-    .rodata : { *(.rodata*) }
-    .data : { *(.data) }
-    .bss : { *(.bss) }
-    
-    /* Embedded kernel binary */
-    .kernel : {
-        kernel_start = .;
-        *(.kernel_binary)
-        kernel_end = .;
-    }
+```ld
+ENTRY(boot_entry)
+
+. = 0x00100000;
+_bootloader_start = .;
+
+.multiboot : {
+    *(.multiboot_header)
 }
+
+.text : { *(.text) }
+.rodata : { *(.rodata*) }
+.data : { *(.data) }
+.bss  : { *(.bss*) }
+
+_bootloader_end = .;
 ```
 
 ### Kernel Linker Script (`kernel.lds`)
@@ -268,43 +192,28 @@ Main bootloader entry point from assembly.
 
 **Parameters**:
 
-- `multiboot_magic`: Magic number (0x2BADB002 expected)
-- `multiboot_info`: Pointer to multiboot information structure
+- `magic`: Multiboot bootloader magic (0x2BADB002 expected)
+- `header`: Pointer to multiboot information structure
+- `esp`: Initial stack pointer
 
 **Actions**:
 
-1. Validate multiboot magic
-2. Parse memory map
-3. Initialize CPU (GDT, IDT, paging)
-4. Load kernel
-5. Jump to kernel
+1. Build `boot_info_t` (kernel bounds, modules end, memory layout)
+2. Set up boot-time paging
+3. Relocate the kernel ELF image
+4. Call `boot_kernel()`
 
-### `multiboot_read_info()`
+### `__setup_boot_paging()`
 
-Parse boot information from GRUB.
+Creates the temporary page tables used during early boot.
 
-**Extracts**:
+### `__relocate_kernel_image()`
 
-- Available memory (lower and upper)
-- Memory map entries
-- Boot device
-- Kernel command line
+Copies the ELF segments of the embedded kernel image to their virtual addresses.
 
-### `setup_gdt()`
+### `boot_kernel()`
 
-Set up Global Descriptor Table with kernel and user segments.
-
-### `setup_paging()`
-
-Enable virtual memory with identity mapping for the first 4MB.
-
-### `load_kernel()`
-
-Load the embedded kernel binary into memory at the correct address.
-
-### `jump_to_kernel()`
-
-Transfer control to kernel's `kmain()` function.
+Assembly helper that switches the stack pointer and calls the kernel entry.
 
 ## Debugging Bootloader
 
@@ -314,11 +223,8 @@ Transfer control to kernel's `kmain()` function.
 # Terminal 1
 make qemu-gdb
 
-# Terminal 2
-gdb build/mentos/bootloader.bin
-(gdb) target remote :1234
-(gdb) break boot_main
-(gdb) continue
+# Terminal 2 (from build/)
+gdb --quiet --command=gdb.run
 ```
 
 ### Debug Output
@@ -327,8 +233,7 @@ Add debug prints (serial console):
 
 ```c
 // In boot.c
-printk("Bootloader: multiboot_magic = %x\n", multiboot_magic);
-printk("Bootloader: memory = %d KB\n", multiboot_info->mem_upper);
+__debug_puts("[bootloader] Start...\n");
 ```
 
 ### Inspect with objdump
@@ -343,7 +248,7 @@ objdump -d build/mentos/bootloader.bin | less
 
 - GRUB didn't load properly
 - Multiboot header is missing or incorrect
-- Check `.multiboot` section in assembly
+- Check `.multiboot_header` section in assembly
 
 ### "Kernel not found"
 
@@ -371,9 +276,9 @@ objdump -d build/mentos/bootloader.bin | less
 
 ## Next Steps
 
-- [[Kernel]] - What happens after bootloader
-- [[Memory Management]] - Paging details
+- [[Kernel]] - What happens after the bootloader
 - [[Architecture]] - Overall system structure
+- [[Scheduling]] - How the kernel runs processes
 
 ---
 
