@@ -11,7 +11,7 @@ Complete list of implemented and planned features in MentOS.
 - [x] Signals (POSIX-like signal handling)
 - [x] Timers and RTC (Real-Time Clock driver)
 - [x] Wait queues (process synchronization)
-- [x] System calls (INT 0x80 interface, 60+ syscalls)
+- [x] System calls (INT 0x80 interface)
 - [ ] Multi-core support (SMP)
 - [ ] Thread support (POSIX threads)
 
@@ -21,7 +21,7 @@ Complete list of implemented and planned features in MentOS.
 - [x] Buddy system (physical page allocator)
 - [x] Slab allocation (object caching)
 - [x] Zone allocator (memory zones)
-- [x] Cache allocator (L1/L2 cache awareness)
+- [x] Cache allocator (kmem_cache)
 - [x] Heap management (userspace heap)
 - [x] Virtual addressing (separate address spaces)
 - [x] Memory mapping (mmap/munmap)
@@ -32,10 +32,10 @@ Complete list of implemented and planned features in MentOS.
 ### File Systems
 
 - [x] Virtual Filesystem (VFS layer)
-- [x] Initramfs (initial RAM filesystem)
+- [ ] Initramfs (initial RAM filesystem)
 - [x] EXT2 filesystem (second extended filesystem)
 - [x] Procfs (process information filesystem)
-- [ ] Pipes (anonymous pipes for IPC)
+- [x] Pipes (anonymous pipes for IPC)
 - [ ] Named pipes (FIFOs)
 - [ ] Tmpfs (RAM-based temporary filesystem)
 - [ ] FAT32 support (DOS filesystem)
@@ -48,7 +48,7 @@ Complete list of implemented and planned features in MentOS.
 - [x] PS/2 drivers (keyboard/mouse)
 - [x] ATA drivers (IDE hard disk)
 - [x] RTC drivers (Real-Time Clock)
-- [x] Keyboard drivers (IT/US layouts)
+- [x] Keyboard drivers (US/IT/DE layouts)
 - [x] Video drivers (text mode)
 - [ ] VGA drivers (graphics mode)
 - [ ] AHCI drivers (SATA)
@@ -65,7 +65,7 @@ Complete list of implemented and planned features in MentOS.
 - [x] Shared memory (System V shared memory)
 - [ ] POSIX semaphores
 - [ ] POSIX message queues
-- [ ] Pipes (anonymous)
+- [x] Pipes (anonymous)
 - [ ] Named pipes (FIFOs)
 - [ ] Unix domain sockets
 - [ ] Signals (enhanced POSIX compliance)
@@ -114,7 +114,7 @@ Complete list of implemented and planned features in MentOS.
 - [ ] O(1) scheduler
 - [ ] CPU affinity
 - [ ] cgroups (control groups)
-- [ ] Nice values (priority adjustment)
+- [x] Nice values (priority adjustment)
 
 ### Power Management
 
@@ -155,7 +155,7 @@ Complete list of implemented and planned features in MentOS.
 
 ### Testing and Quality
 
-- [x] Test suite (60+ tests)
+- [x] Test suite (50+ tests)
 - [x] CI/CD pipeline (GitHub Actions)
 - [x] Documentation (Doxygen)
 - [ ] Unit tests (kernel unit tests)
@@ -174,11 +174,8 @@ Complete list of implemented and planned features in MentOS.
 
 ## Feature Status Summary
 
-**Implemented**: ~50 features
-**In Progress**: ~10 features
-**Planned**: ~70 features
-
-**Total Coverage**: ~38% complete
+**Implemented**: See checked items above
+**Planned**: See unchecked items above
 
 ## Prioritization Rationale
 
@@ -213,7 +210,6 @@ Advanced or specialized features:
 
 ### Near-term (next 6 months)
 
-- [ ] Complete pipe implementation
 - [ ] Add named pipes (FIFOs)
 - [ ] Improve VGA driver
 - [ ] Basic network stack (IP/TCP)
