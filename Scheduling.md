@@ -286,10 +286,9 @@ void scheduler_run(pt_regs_t *f);
 
 Scheduler is invoked on:
 
-1. **Timer interrupt** (every 10ms)
+1. **Timer interrupt** (PIT ticks)
 2. **Process blocks** (waiting for I/O, sleep, etc.)
 3. **Process exits**
-4. **Process yields** (explicit `sched_yield()`)
 
 Context switch process:
 
@@ -319,9 +318,9 @@ MentOS bases scheduling decisions on timer ticks (see `kernel/inc/hardware/timer
 Modify priority ranges:
 
 ```c
-// kernel/inc/process/scheduler.h
-#define MAX_RT_PRIO   100  // Real-time priorities: 0-99
-#define MAX_PRIO      140  // Total priorities: 0-139
+// kernel/inc/process/prio.h
+#define MAX_RT_PRIO 100
+#define MAX_PRIO    (MAX_RT_PRIO + NICE_WIDTH)
 ```
 
 ## Performance Metrics
@@ -330,10 +329,10 @@ Modify priority ranges:
 
 ```c
 // In kernel code
-uint64_t start = read_tsc();
-scheduler_pick_next();
-uint64_t end = read_tsc();
-pr_debug("Scheduler overhead: %llu cycles\n", end - start);
+unsigned long start = timer_get_ticks();
+scheduler_pick_next_task(&runqueue);
+unsigned long end = timer_get_ticks();
+pr_debug("Scheduler overhead: %lu ticks\n", end - start);
 ```
 
 ### Typical Overheads
@@ -386,11 +385,7 @@ To add your own scheduler:
 1. Create `kernel/src/process/sched_custom.c`
 2. Implement scheduler interface functions
 3. Add to `kernel/CMakeLists.txt`
-4. Add CMake option in root `CMakeLists.txt`:
-
-   ```cmake
-   set(SCHEDULER_TYPE "SCHEDULER_CUSTOM" CACHE STRING "Scheduler type")
-   ```
+4. Add your scheduler to `SCHEDULER_TYPES` in `kernel/CMakeLists.txt`.
 
 5. Build:
 
