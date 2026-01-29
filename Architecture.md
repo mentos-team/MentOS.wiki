@@ -79,8 +79,6 @@ See also: `kernel/inc/boot/` - Kernel's boot-related header files
 - **Device drivers** - Talk to keyboard, screen, disk
 - **System calls** - Let programs request services
 
-**Why it's structured this way:
-
 **Why it's structured this way:**
 
 ```bash
@@ -90,10 +88,13 @@ kernel/
     ├── process/      # How to run multiple programs
     ├── mem/          # How to manage RAM
     ├── fs/           # How to read/write files
-    ├── drivers/      # How to use hardware (keyboard, disk, screen)
+    ├── drivers/      # Device drivers (ATA, RTC, keyboard, mouse)
+    ├── devices/      # Device-related helpers (FPU, tty, etc.)
+    ├── hardware/     # Low-level hardware (timers, PIC, IRQ)
+    ├── io/           # Procfs and device I/O helpers
     ├── system/       # System calls (the API for userspace)
+    ├── sys/          # System services (POSIX-like primitives)
     ├── ipc/          # Inter-process communication (semaphores, message queues, shared memory)
-    ├── arch/         # Architecture-specific code (Intel i386)
     └── ...
 ```
 
@@ -103,6 +104,8 @@ Each folder solves one problem:
 - **mem/** → `kernel/src/mem/` - "How do I give each program its own memory without them interfering?"
 - **fs/** → `kernel/src/fs/` - "How do I organize files on a spinning disk?"
 - **drivers/** → `kernel/src/drivers/` - "How do I talk to the keyboard, screen, and disk?"
+- **devices/** → `kernel/src/devices/` - "How do I manage device-specific helpers (FPU, tty)?"
+- **hardware/** → `kernel/src/hardware/` - "How do I handle timers, IRQs, and CPU setup?"
 - **ipc/** → `kernel/src/ipc/` - "How do processes communicate and synchronize?"
 - **system/** → `kernel/src/system/` - "How do I handle system calls from userspace?"
 
