@@ -874,7 +874,7 @@ int main() {
 **Steps:**
 
 1. Create `userspace/bin/string_test.c` with above code
-2. Add to [userspace/bin/CMakeLists.txt](blob/main/userspace/bin/CMakeLists.txt)
+2. Add to [userspace/bin/CMakeLists.txt](../blob/main/userspace/bin/CMakeLists.txt)
 3. Build: `make programs && make filesystem`
 4. Run in MentOS: `/bin/string_test`
 5. **Bonus:** Implement your own `strlen()` function and compare performance!
