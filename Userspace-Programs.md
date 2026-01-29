@@ -24,15 +24,15 @@ MentOS provides 40+ built-in programs (ls, cat, shell, ps, etc.) that demonstrat
    ↓
 4. Jumps to _start (entry point in crt0.S)
    ↓
-5. _start calls libc_start
+5. _start calls __libc_start_main
    ↓
-6. libc_start calls main(argc, argv, envp)
+6. __libc_start_main calls main(argc, argv, envp)
    ↓
 7. Program executes
    ↓
-8. main returns to libc_start
+8. main returns to __libc_start_main
    ↓
-9. libc_start calls exit(return_value)
+9. _start performs the exit syscall (int 0x80)
    ↓
 10. Kernel cleans up process
 ```
