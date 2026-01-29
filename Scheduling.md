@@ -31,7 +31,7 @@ cmake .. -DSCHEDULER_TYPE=SCHEDULER_RR
 - **Low overhead**: Minimal scheduling overhead
 - **Poor for real-time**: No priority or deadline support
 
-**Time Quantum**: 10ms (configurable in code)
+**Time Quantum**: Driven by timer ticks (see `kernel/inc/hardware/timer.h` and `scheduler_run()` logic)
 
 ### 2. Priority-Based Scheduler
 
@@ -40,7 +40,7 @@ cmake .. -DSCHEDULER_TYPE=SCHEDULER_RR
 
 **Algorithm**:
 
-- Each process has a priority (0 = highest, 139 = lowest)
+- Each process has a priority (lower value = higher priority)
 - Scheduler always picks highest priority ready process
 - Lower priority processes may starve if high-priority processes keep arriving
 - Same priority processes use round-robin
@@ -84,7 +84,7 @@ sched_setparam(pid, &param);
 - Always picks process with lowest vruntime
 - vruntime increases as process runs
 - Nice values affect vruntime increase rate
-- Uses red-black tree for efficient selection
+- Uses a runqueue scan to select the minimum vruntime task
 
 **Configuration**:
 
@@ -138,7 +138,7 @@ cmake .. -DSCHEDULER_TYPE=SCHEDULER_EDF
 
 ```c
 struct sched_param param;
-param.sched_deadline = 1000;  // 1000ms deadline
+param.deadline = 1000;  // absolute deadline in ticks
 sched_setparam(pid, &param);
 ```
 
@@ -171,7 +171,7 @@ cmake .. -DSCHEDULER_TYPE=SCHEDULER_RM
 
 ```c
 struct sched_param param;
-param.sched_period = 100;  // 100ms period
+param.period = 100;  // period in ticks
 sched_setparam(pid, &param);
 ```
 
@@ -261,26 +261,26 @@ All schedulers implement:
 
 ```c
 // Initialize scheduler
-void scheduler_init(void);
+void scheduler_initialize(void);
 
 // Pick next task to run
-task_struct *scheduler_pick_next(void);
+task_struct *scheduler_pick_next_task(runqueue_t *runqueue);
 
 // Enqueue a runnable task
-void scheduler_enqueue(task_struct *task);
+void scheduler_enqueue_task(task_struct *task);
 
 // Dequeue a task
-void scheduler_dequeue(task_struct *task);
+void scheduler_dequeue_task(task_struct *task);
 
-// Handle timer tick
-void scheduler_tick(void);
+// Run scheduler (called from timer/interrupt paths)
+void scheduler_run(pt_regs_t *f);
 ```
 
 ### Scheduler Location
 
 - Source: `kernel/src/process/scheduler.c`
 - Header: `kernel/inc/process/scheduler.h`
-- Algorithm implementations: `kernel/src/process/sched_*.c`
+- Algorithm implementations: `kernel/src/process/scheduler_algorithm.c`
 
 ### Context Switch
 
@@ -295,13 +295,14 @@ Context switch process:
 
 ```c
 // Save current process state
-save_context(current_task);
+// Save current process state
+scheduler_store_context(f, current_task);
 
 // Pick next task
-next_task = scheduler_pick_next();
+next_task = scheduler_pick_next_task(&runqueue);
 
 // Restore next task state
-restore_context(next_task);
+scheduler_restore_context(next_task, f);
 
 // Update current task pointer
 current_task = next_task;
@@ -311,12 +312,7 @@ current_task = next_task;
 
 ### Time Quantum
 
-Change time slice for RR scheduler:
-
-```c
-// kernel/src/process/scheduler.c
-#define SCHEDULER_QUANTUM_MS 10  // Change to desired value
-```
+MentOS bases scheduling decisions on timer ticks (see `kernel/inc/hardware/timer.h`).
 
 ### Priority Ranges
 
@@ -326,16 +322,6 @@ Modify priority ranges:
 // kernel/inc/process/scheduler.h
 #define MAX_RT_PRIO   100  // Real-time priorities: 0-99
 #define MAX_PRIO      140  // Total priorities: 0-139
-```
-
-### CFS Parameters
-
-Tune CFS behavior:
-
-```c
-// kernel/src/process/sched_cfs.c
-#define CFS_MIN_GRANULARITY_MS  10    // Minimum time slice
-#define CFS_LATENCY_MS         100    // Target latency
 ```
 
 ## Performance Metrics
@@ -375,19 +361,7 @@ pr_debug("Switching from PID %d to PID %d\n", old_pid, new_pid);
 
 ### Monitor Process States
 
-```c
-// From userspace
-cat /proc/<pid>/status
-```
-
-### Trace Context Switches
-
-Enable tracing:
-
-```bash
-cmake .. -DENABLE_SCHED_TRACE=ON
-make
-```
+Use procfs entries such as `/proc/<pid>/stat` and scheduler feedback in `/proc/feedback`.
 
 ## Testing Schedulers
 
