@@ -322,6 +322,7 @@ int main()
 
 ```c
 #include <stdio.h>
+#include <unistd.h>
 
 int main()
 {
@@ -330,7 +331,7 @@ int main()
     printf("Enter your name: ");
     
     // Read from standard input (fd 0)
-    if (fgets(buffer, sizeof(buffer), stdin)) {
+    if (fgets(buffer, sizeof(buffer), STDIN_FILENO)) {
         printf("Hello, %s", buffer);
     }
     
@@ -402,7 +403,7 @@ MentOS includes these built-in programs (see source in `userspace/bin/`):
 
 - `init` - First process, spawns login
 - `login` - User authentication
-- `shell` - Command interpreter with pipes and job control
+- `shell` - Command interpreter with history, env expansion, background `&`, and stdout/stderr redirection
 
 ### File Operations
 
@@ -414,7 +415,7 @@ MentOS includes these built-in programs (see source in `userspace/bin/`):
 - `rmdir` - Remove directory
 - `chmod` - Change permissions
 - `chown` - Change ownership
-- `touch` - Create/update file
+- `touch` - Create empty file
 - `stat` - Show file metadata
 - `head` - Show first lines
 - `more` - Page through file
@@ -439,7 +440,7 @@ MentOS includes these built-in programs (see source in `userspace/bin/`):
 - `reset` - Reset terminal
 - `id` - Show user/group IDs
 - `logo` - Display welcome banner
-- `cpuid` - CPU information
+- `cpuid` - CPU information (stub)
 
 ### IPC Tools
 
@@ -498,19 +499,17 @@ Interactive command interpreter.
 **Features:**
 
 - Command execution (with fork/exec)
-- Built-in commands (cd, exit, help)
-- Job control (background processes)
-- Command history (if supported)
-- Environmental variables ($VAR expansion)
-- Pipe support (|) for command chaining
-- Redirections (>, <, >>)
+- Built-in commands (`cd`, `export`, `..`)
+- Background execution with `&` (no job list)
+- Command history (up/down arrows)
+- Environment variable expansion (`$VAR`, `${VAR}`, `$?`)
+- Output redirection: `>`, `>>`, `2>`, `&>` (stdout/stderr only)
 
 **Built-in Commands:**
 
 ```bash
 cd <dir>          # Change directory
-exit [code]       # Exit shell
-help              # Show help
+..                # Alias for: cd ..
 export VAR=val    # Set environment variable
 ```
 
@@ -529,14 +528,14 @@ Hello from MentOS
 $ echo "Test" > output.txt
 
 $ ps
-  PID TTY STAT  TIME COMMAND
-    1   ?  S     0:01 init
-   42   ?  S     0:00 login
-   44  #0 S     0:00 shell
-   49  #0 R     0:00 ps
+    PID  PPID STATUS CMD
+        1     0      S init
+     42     1      S login
+     44    42      S shell
+     49    44      R ps
 
-$ ls | grep bin
-bin
+$ ls /bin
+cat  chmod  cp  echo  init  ls  mkdir  ps  pwd  rm  shell  ...
 ```
 
 ## File Utilities
@@ -549,12 +548,10 @@ Lists files and directories.
 
 **Flags:**
 
-- `-l` - Long format (permissions, size, date, name)
-- `-a` - Show all files (including hidden)
-- `-h` - Human-readable sizes
-- `-R` - Recursive listing
-- `-S` - Sort by size
-- `-t` - Sort by time
+- `-l`, `--long` - Long format (permissions, size, date, name)
+- `-a`, `--all` - Show all files (including hidden)
+- `-i`, `--inode` - Show inode numbers
+- `-1` - One entry per line
 
 **Output Format:**
 
@@ -582,18 +579,12 @@ cat > output.txt          # Create file from stdin
 
 **Location:** `userspace/bin/cp.c`
 
-Copies files or directories.
-
-**Flags:**
-
-- `-r` - Recursive (for directories)
-- `-f` - Force overwrite
+Copies files.
 
 **Usage:**
 
 ```bash
 cp source dest           # Copy file
-cp -r source/ dest/      # Copy directory
 ```
 
 ### rm - Remove Files
@@ -602,16 +593,10 @@ cp -r source/ dest/      # Copy directory
 
 Deletes files.
 
-**Flags:**
-
-- `-r` - Recursive (for directories)
-- `-f` - Force (no confirmation)
-
 **Usage:**
 
 ```bash
 rm file.txt          # Delete file
-rm -rf directory/    # Delete directory
 ```
 
 ### mkdir - Make Directory
@@ -624,7 +609,6 @@ Creates directories.
 
 ```bash
 mkdir newdir              # Create directory
-mkdir -p a/b/c            # Create nested (if supported)
 ```
 
 ### rmdir - Remove Directory
@@ -656,13 +640,12 @@ $ pwd
 
 **Location:** `userspace/bin/touch.c`
 
-Creates empty file or updates modification time.
+Creates empty file.
 
 **Usage:**
 
 ```bash
 touch file.txt           # Create empty file
-touch -t timestamp file  # Set time (if supported)
 ```
 
 ### head - Print First Lines
@@ -688,7 +671,6 @@ Displays file contents with pagination.
 
 ```bash
 more file.txt          # Page through file
-cat file.txt | more    # Pipe with more
 ```
 
 ### chmod - Change File Permissions
@@ -700,9 +682,7 @@ Modifies file permissions.
 **Usage:**
 
 ```bash
-chmod 644 file.txt      # Set rwxr--r--
-chmod +x script.sh      # Add execute bit
-chmod g+w file.txt      # Add group write
+chmod 644 file.txt      # Set rw-r--r--
 ```
 
 ### chown - Change Ownership
@@ -729,20 +709,19 @@ Shows running processes.
 **Output Columns:**
 
 - PID - Process ID
-- TTY - Terminal (? = not attached)
-- STAT - Process state (S=sleeping, R=running, Z=zombie)
-- TIME - CPU time used
-- COMMAND - Program name
+- PPID - Parent process ID
+- STATUS - Process state
+- CMD - Program name
 
 **Usage:**
 
 ```bash
 $ ps
-  PID TTY STAT  TIME COMMAND
-    1   ?  S     0:00 init
-   42   ?  S     0:00 login
-   45  #0 S     0:00 shell
-   51  #0 R     0:00 ps
+    PID  PPID STATUS CMD
+        1     0      S init
+     42     1      S login
+     45    42      S shell
+     51    45      R ps
 ```
 
 **Process States:**
@@ -756,21 +735,18 @@ $ ps
 
 **Location:** `userspace/bin/uptime.c`
 
-Displays system uptime and load average.
+Displays system uptime.
 
 **Output:**
 
 ```bash
 $ uptime
- 12:34:56 up 1 day, 2:30, 3 users, load average: 0.25, 0.50, 1.00
+Days: 0 Hours: 1 Minutes: 23 Seconds: 45
 ```
 
 **Information:**
 
-- Current time
-- Uptime (days, hours, minutes)
-- Number of logged-in users
-- Load average (1 min, 5 min, 15 min)
+- Uptime in days, hours, minutes, seconds
 
 ### uname - System Information
 
@@ -780,17 +756,16 @@ Shows system information.
 
 **Flags:**
 
-- `-a` - All information
-- `-s` - System name
-- `-r` - Kernel release
-- `-v` - Kernel version
-- `-m` - Machine type
+- `-a`, `--all` - System name and kernel version
+- `-r`, `--rev` - Kernel version only
+- `-i`, `--info` - System name and kernel version
+- `-h`, `--help` - Show help
 
 **Output:**
 
 ```bash
 $ uname -a
-MentOS 0.1.0 #1 Mentoring OS i686 GNU/Linux
+MentOS 0.1.0
 ```
 
 ### clear - Clear Screen
@@ -817,7 +792,7 @@ Displays user and group IDs.
 
 ```bash
 $ id
-uid=0(root) gid=0(root) groups=0(root)
+uid=0(root) gid=0(root)
 ```
 
 ## Development and Testing
@@ -877,13 +852,14 @@ kill -l                # List all signals
 
 **Location:** `userspace/bin/nice.c`
 
-Runs program with modified priority.
+Adjusts the calling process priority (nice value).
 
 **Usage:**
 
 ```bash
-nice -n 10 command     # Run with lower priority
-nice -n -5 command     # Run with higher priority (root only)
+nice               # Show current nice value
+nice 10            # Increase nice value by 10
+nice -5            # Decrease nice value by 5
 ```
 
 ### showpid - Display Process ID
@@ -909,12 +885,13 @@ Shows file metadata.
 
 ```bash
 $ stat file.txt
-  File: file.txt
-  Size: 1024      Blocks: 8
-  Access: (0644/-rw-r--r--) Uid: 0 Gid: 0
-  Access: 1970-01-01 00:00:00.000000000
-  Modify: 1970-01-01 00:00:00.000000000
-  Change: 1970-01-01 00:00:00.000000000
+File: file.txt
+Size: 1.00 KB  Inode: 12
+File type: regular file
+Access: (0644/-rw-r--r--) Uid: (0/root) Gid: (0/root)
+Access: 1970-1-1 0:0:0
+Modify: 1970-1-1 0:0:0
+Change: 1970-1-1 0:0:0
 ```
 
 ### date - Show Current Date/Time
@@ -927,7 +904,8 @@ Displays current date and time.
 
 ```bash
 $ date
-Thu Jan  1 00:00:00 1970
+Seconds since 01/01/1970 : 0
+It's  0: 0: 0, 0 weekday, 01/01/1970
 ```
 
 ### cpuid - CPU Information
@@ -938,11 +916,7 @@ Displays CPU capabilities (x86-specific).
 
 **Output:**
 
-```bash
-$ cpuid
-CPUID: Family=6, Model=42, Stepping=1
-Features: PAE, PSE, MMU, ...
-```
+Currently a stub (no output).
 
 ### poweroff - Shutdown System
 
@@ -1016,8 +990,9 @@ int main(int argc, char *argv[]) {
 
 ```bash
 # In CMakeLists.txt
-add_executable(echo echo.c)
-target_link_libraries(echo c)  # Link with libc
+add_executable(prog_echo echo.c)
+target_include_directories(prog_echo PRIVATE ${CMAKE_SOURCE_DIR}/lib/inc)
+target_link_libraries(prog_echo libc)
 ```
 
 ## Filesystem Organization
@@ -1143,16 +1118,18 @@ int main(int argc, char *argv[], char *envp[]) {
 1. Add to `userspace/bin/CMakeLists.txt`:
 
 ```cmake
-add_executable(hello_os hello_os.c)
-target_link_libraries(hello_os PUBLIC c)
-install(TARGETS hello_os DESTINATION ${MENTOS_ROOT_PATH}/bin)
+set(PROGRAM_LIST
+    # ... other programs ...
+    hello_os.c
+)
 ```
 
 1. Rebuild:
 
 ```bash
 cd build
-make
+make prog_hello_os
+make filesystem
 make qemu
 ```
 
@@ -1300,8 +1277,9 @@ int main(int argc, char *argv[]) {
 /bin/echo2 Hello World
 /bin/echo2 -n No newline
 
-# Use in shell pipeline
-/bin/echo2 test | /bin/cat
+# Use output redirection
+/bin/echo2 test > output.txt
+/bin/cat output.txt
 ```
 
 ### Exercise 4: Implement wc (Word Count)
@@ -1311,6 +1289,7 @@ int main(int argc, char *argv[]) {
 **Program - userspace/bin/wc.c:**
 
 ```c
+#include <fcntl.h>
 #include <stdio.h>
 #include <unistd.h>
 
@@ -1320,8 +1299,8 @@ int main(int argc, char *argv[]) {
         return 1;
     }
     
-    FILE *f = fopen(argv[1], "r");
-    if (!f) {
+    int fd = open(argv[1], O_RDONLY);
+    if (fd < 0) {
         printf("Error: cannot open %s\n", argv[1]);
         return 1;
     }
@@ -1330,7 +1309,7 @@ int main(int argc, char *argv[]) {
     int c;
     int in_word = 0;
     
-    while ((c = fgetc(f)) != EOF) {
+    while ((c = fgetc(fd)) != EOF) {
         chars++;
         
         if (c == '\n') {
@@ -1348,7 +1327,7 @@ int main(int argc, char *argv[]) {
     
     printf("%d %d %d %s\n", lines, words, chars, argv[1]);
     
-    fclose(f);
+    close(fd);
     return 0;
 }
 ```
