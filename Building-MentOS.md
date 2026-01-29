@@ -137,14 +137,20 @@ See [[Scheduling]] for details on each algorithm.
 ```bash
 cmake .. -DKEYMAP_TYPE=KEYMAP_US    # US keyboard
 cmake .. -DKEYMAP_TYPE=KEYMAP_IT    # Italian keyboard
+cmake .. -DKEYMAP_TYPE=KEYMAP_DE    # German keyboard
 ```
 
-### Debugging Options
+### Emulator Output
 
 ```bash
-cmake .. -DDEBUGGING_TYPE=DEBUG_STDIO    # Debug to serial output
+cmake .. -DEMULATOR_OUTPUT_TYPE=OUTPUT_STDIO   # Serial output to terminal
+cmake .. -DEMULATOR_OUTPUT_TYPE=OUTPUT_LOG     # Serial output to build/serial.log
+```
+
+### Kernel Tests
+
+```bash
 cmake .. -DENABLE_KERNEL_TESTS=ON        # Enable kernel tests
-cmake .. -DENABLE_BUDDY_SYSTEM=ON        # Enable buddy allocator
 ```
 
 ### Memory Tracing
@@ -157,8 +163,7 @@ cmake .. -DENABLE_PAGE_TRACE=ON     # Trace page allocations
 ### Documentation
 
 ```bash
-cmake .. -DBUILD_DOCUMENTATION=ON    # Build Doxygen documentation
-make mentos_documentation            # Generate docs
+make mentos_documentation            # Generate docs (requires Doxygen)
 ```
 
 ## Build Output
@@ -170,9 +175,11 @@ build/
 ├── mentos/
 │   ├── bootloader.bin     ← Final bootable binary
 │   └── kernel.bin         ← Kernel binary (standalone)
-├── libc/                  ← C library objects
-├── programs/              ← Compiled userspace programs
 └── rootfs.img             ← EXT2 filesystem image (after make filesystem)
+
+filesystem/
+├── bin/                   ← Userspace programs (after make programs)
+└── bin/tests/             ← Test programs (after make tests)
 ```
 
 ## Parallel Builds
