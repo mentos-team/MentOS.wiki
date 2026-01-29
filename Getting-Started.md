@@ -17,24 +17,24 @@ Install the required development tools and QEMU:
 
 ```bash
 sudo apt-get update && sudo apt-get upgrade -y
-sudo apt-get install -y git build-essential nasm make cmake cmake-curses-gui e2fsprogs
+sudo apt-get install -y git build-essential nasm make cmake cmake-curses-gui e2fsprogs gcc-multilib
 sudo apt-get install -y qemu-system-x86
 sudo apt-get install -y gdb cgdb
 ```
 
-**Note**: On older Ubuntu systems, the QEMU package might be named `qemu-system-i386`.
+**Note**: On some distributions, QEMU is exposed as `qemu-system-i386` (installed by `qemu-system-x86`).
 
 ### ARM Systems (Ubuntu ARM / Apple Silicon)
 
 For ARM-based Linux (e.g., Apple Silicon using UTM/Parallels), install a cross-compilation toolchain:
 
 ```bash
-sudo apt-get install -y gcc-i686-linux-gnu libc6-dev-i386-cross
+sudo apt-get install -y gcc-i686-linux-gnu binutils-i686-linux-gnu libc6-dev-i386-cross
 ```
 
 ### macOS
 
-For macOS, you'll need to install cross-compilation tools using Homebrew:
+For macOS, you'll need to install cross-compilation tools using Homebrew (or a manual toolchain):
 
 ```bash
 brew install i686-elf-gcc
@@ -52,7 +52,7 @@ cmake .. -DCMAKE_TOOLCHAIN_FILE=../tools/toolchain-i686-elf.cmake
 make
 ```
 
-The toolchain file configures CMake to use the `i686-elf-gcc` cross-compiler instead of the native macOS compiler.
+The toolchain file configures CMake to use an `i686-elf-gcc` cross-compiler instead of the native macOS compiler.
 
 ## Verify Installation
 
@@ -110,7 +110,7 @@ sudo apt-get install -y qemu-system-i386
 
 ### CMake Version Too Old
 
-MentOS requires CMake 3.10+. Check your version:
+MentOS requires CMake 3.1+ (as specified in the root CMakeLists). Check your version:
 
 ```bash
 cmake --version
