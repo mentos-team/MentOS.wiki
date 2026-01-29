@@ -198,7 +198,7 @@ int main(void)
 
 ### Build and Test
 
-Add `syscall_demo.c` to the `PROGRAM_LIST` in [userspace/bin/CMakeLists.txt](blob/main/userspace/bin/CMakeLists.txt) and build as usual:
+Add `syscall_demo.c` to the `PROGRAM_LIST` in [userspace/bin/CMakeLists.txt](userspace/bin/CMakeLists.txt) and build as usual:
 
 ```bash
 cd build
