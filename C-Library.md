@@ -151,7 +151,7 @@ When you run a program, here's what happens:
    - Call __libc_start_main
    ↓
 4. __libc_start_main (libc_start.c):
-   - Validate argc/argv/envp
+   - Validate argc/argv/envp (as provided by the kernel)
    - Set environ
    - Call main(argc, argv, envp)
    ↓
@@ -433,51 +433,35 @@ lib/
 - [[Architecture]] - Overall libc location in the stack
 - [POSIX Specification](https://pubs.opengroup.org/onlinepubs/9699919799/) - Full API reference
 
-**File Operations:**
+**Standard I/O (fd-based)**
+
+MentOS stdio operates on integer file descriptors (no `FILE *` streams).
+
+**Basic I/O:**
 
 ```c
-FILE *fopen(const char *path, const char *mode);
-FILE *fdopen(int fd, const char *mode);
-int fclose(FILE *fp);
-int fflush(FILE *fp);
+int putchar(int c);                // Write single character
+void puts(const char *str);        // Write string with newline
+int getchar(void);                 // Read single character
+char *gets(char *str);             // Read string (unsafe)
+int fgetc(int fd);                 // Read one char from fd
+char *fgets(char *buf, int n, int fd);
+int fflush(int fd);                // Flush (no-op for unbuffered I/O)
 ```
 
-**Reading and Writing:**
+**Formatted output/input:**
 
 ```c
-int putchar(int c);                           // Write single character
-void puts(const char *str);                   // Write string with newline
-int getchar(void);                            // Read single character
-char *gets(char *str);                        // Read string (unsafe)
-char *fgets(char *str, int size, FILE *fp);  // Read string safely
-int fputs(const char *str, FILE *fp);
-int fprintf(FILE *fp, const char *fmt, ...);
 int printf(const char *fmt, ...);
 int sprintf(char *buf, const char *fmt, ...);
-```
-
-**Formatted I/O:**
-
-```c
+int snprintf(char *buf, size_t size, const char *fmt, ...);
+int fprintf(int fd, const char *fmt, ...);
+int vfprintf(int fd, const char *fmt, va_list args);
+int scanf(const char *fmt, ...);
+int sscanf(const char *str, const char *fmt, ...);
+int fscanf(int fd, const char *fmt, ...);
 int vsprintf(char *buf, const char *fmt, va_list ap);
-int vfprintf(FILE *fp, const char *fmt, va_list ap);
-int vscanf(const char *fmt, va_list ap);
-int vfscanf(FILE *fp, const char *fmt, va_list ap);
-```
-
-**File Positioning:**
-
-```c
-int fseek(FILE *fp, long offset, int whence);  // Seek in file
-long ftell(FILE *fp);                          // Get current position
-void rewind(FILE *fp);                         // Seek to beginning
-```
-
-**Buffering:**
-
-```c
-int setvbuf(FILE *fp, char *buf, int type, size_t size);
-void setbuf(FILE *fp, char *buf);
+int vsnprintf(char *buf, size_t size, const char *fmt, va_list ap);
 ```
 
 ### Standard Library (stdlib.h / stdlib.c)
@@ -513,7 +497,6 @@ void srand(unsigned int seed);       // Seed RNG
 ```c
 void exit(int status);               // Exit program
 void abort(void);                    // Abort program
-int system(const char *cmd);         // Execute shell command
 char *getenv(const char *name);      // Get environment variable
 int setenv(const char *name, const char *value, int overwrite);
 ```
@@ -590,37 +573,24 @@ int tolower(int c);    // Convert to lowercase
 
 ### Mathematics (math.h / math.c)
 
-**Basic Operations:**
+**Implemented (selected):**
 
 ```c
-double fabs(double x);       // Absolute value
-double ceil(double x);       // Ceiling
-double floor(double x);      // Floor
-double fmod(double x, double y);  // Remainder
-
-int abs(int x);              // Integer absolute value
-```
-
-**Trigonometric:**
-
-```c
-double sin(double x);
-double cos(double x);
-double tan(double x);
-double asin(double x);
-double acos(double x);
-double atan(double x);
-double atan2(double y, double x);
-```
-
-**Exponential and Logarithmic:**
-
-```c
-double exp(double x);        // e^x
-double log(double x);        // Natural log
-double log10(double x);      // Base-10 log
-double pow(double x, double y);  // x^y
-double sqrt(double x);       // Square root
+double round(double x);
+double floor(double x);
+double ceil(double x);
+double fabs(double x);
+float  fabsf(float x);
+double sqrt(double x);
+float  sqrtf(float x);
+double pow(double base, double exponent);
+double exp(double x);
+double ln(double x);
+double log10(double x);
+double logx(double x, double y);
+double modf(double x, double *intpart);
+int isinf(double x);
+int isnan(double x);
 ```
 
 ### Time Functions (time.h / time.c)
@@ -767,11 +737,13 @@ The libc provides wrapper functions around kernel system calls:
 ```c
 // Example: syscall wrapper for read()
 #include <unistd.h>
+#include <system/syscall_types.h>
 
 ssize_t read(int fd, void *buf, size_t nbytes)
 {
-    // Invoke kernel syscall handler
-    return sys_read(fd, buf, nbytes);
+    long __res;
+    __inline_syscall_3(__res, read, fd, buf, nbytes);
+    __syscall_return(ssize_t, __res);
 }
 ```
 
@@ -839,7 +811,7 @@ gcc program.o -L../libc -lc -o program
 
 When a program starts:
 
-1. **Kernel loads program** - Loads ELF binary at 0x08048000
+1. **Kernel loads program** - Loads the ELF binary at its configured text address
 2. **Jump to _start** - Initial x86 entry point
 3. **_start setup** - Initialize registers and stack
 4. **Call libc_start** - Library initialization
@@ -848,6 +820,13 @@ When a program starts:
 7. **Control back to kernel** - Cleanup process
 
 ## Hands-On Exercises
+
+**Note:** For each example program below, add the source file to `userspace/bin/CMakeLists.txt`, then rebuild:
+
+```bash
+make programs
+make filesystem
+```
 
 ### Exercise 1: Write a String Manipulation Program
 
@@ -896,7 +875,7 @@ int main() {
 
 1. Create `userspace/bin/string_test.c` with above code
 2. Add to [userspace/bin/CMakeLists.txt](../userspace/bin/CMakeLists.txt)
-3. Build: `make string_test`
+3. Build: `make programs && make filesystem`
 4. Run in MentOS: `/bin/string_test`
 5. **Bonus:** Implement your own `strlen()` function and compare performance!
 
