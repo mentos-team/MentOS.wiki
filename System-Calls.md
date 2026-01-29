@@ -92,72 +92,65 @@ int main() {
 
 ```c
 // 1. Libc wrapper (lib/src/unistd/write.c)
-ssize_t write(int fd, const void *buf, size_t count)
+ssize_t write(int fd, const void *buf, size_t nbytes)
 {
-    ssize_t result;
-    asm volatile(
-        "int $0x80"              // Trigger syscall interrupt
-        : "=a" (result)          // Output: eax → result
-        : "a" (4),               // Input: syscall number for write
-          "b" (fd),              // ebx = 1 (stdout)
-          "c" (buf),             // ecx = "Hello\n"
-          "d" (count)            // edx = 6
-        : "memory"
-    );
-    return result;
+    long __res;
+    __inline_syscall_3(__res, write, fd, buf, nbytes);
+    __syscall_return(ssize_t, __res);
 }
 
-// 2. Kernel interrupt handler (kernel/src/descriptor_tables/isr.c)
-//    INT 0x80 → syscall_handler()
+// 2. Interrupt/ISR dispatch (kernel/src/descriptor_tables/interrupt.c)
+//    INT 0x80 → syscall_handler() (installed by kernel/src/system/syscall.c)
 
 // 3. Syscall dispatcher (kernel/src/system/syscall.c)
-void syscall_handler(pt_regs_t *regs)
+void syscall_handler(pt_regs_t *f)
 {
-    uint32_t syscall_num = regs->eax;  // Get syscall number (4)
-    
-    // Validate syscall number
-    if (syscall_num >= SYSCALL_NUMBER) {
-        regs->eax = -ENOSYS;  // Invalid syscall
+    if (f->eax >= SYSCALL_NUMBER) {
+        f->eax = ENOSYS;
         return;
     }
-    
-    // Call the actual syscall implementation
-    syscall_table[syscall_num](regs);
+
+    SystemCall5 fun = (SystemCall5)sys_call_table[f->eax];
+    unsigned args[5] = {0};
+
+    if ((f->eax == __NR_fork) || (f->eax == __NR_clone) ||
+        (f->eax == __NR_execve) || (f->eax == __NR_sigreturn)) {
+        args[0] = (uintptr_t)f;
+    } else {
+        args[0] = f->ebx;
+        args[1] = f->ecx;
+        args[2] = f->edx;
+        args[3] = f->esi;
+        args[4] = f->edi;
+    }
+
+    f->eax = fun(args[0], args[1], args[2], args[3], args[4]);
 }
 
 // 4. Actual syscall implementation (kernel/src/fs/read_write.c)
-ssize_t sys_write(int fd, const void *buf, size_t count)
+ssize_t sys_write(int fd, const void *buf, size_t nbytes)
 {
-    // Get current process
     task_struct *task = scheduler_get_current_process();
-    
-    // Validate file descriptor
-    if (fd < 0 || fd >= MAX_OPEN_FD) {
-        return -EBADF;
-    }
-    
-    // Get file structure
-    vfs_file_t *file = task->fd_list[fd].file_struct;
-    if (!file) {
-        return -EBADF;
-    }
-    
-    // Check write permissions
-    if (!(file->f_mode & O_WRONLY) && !(file->f_mode & O_RDWR)) {
-        return -EACCES;
-    }
-    
-    // Perform the write through VFS
-    return vfs_write(file, buf, file->f_pos, count);
-}
 
-// 5. Return path
-//    - sys_write returns byte count (6)
-//    - Stored in regs->eax
-//    - syscall_handler returns
-//    - CPU restores user context
-//    - eax value (6) returned to write() wrapper
-//    - write() returns 6 to main()
+    if (fd < 0 || fd >= task->max_fd) {
+        return -EMFILE;
+    }
+
+    vfs_file_descriptor_t *vfd = &task->fd_list[fd];
+    if (vfd->file_struct == NULL) {
+        return -ENOSYS;
+    }
+
+    if (!bitmask_check(vfd->flags_mask, O_WRONLY | O_RDWR)) {
+        return -EROFS;
+    }
+
+    int written = vfs_write(vfd->file_struct, buf, vfd->file_struct->f_pos, nbytes);
+    if (written > 0) {
+        vfd->file_struct->f_pos += written;
+    }
+    return written;
+}
 ```
 
 ## Your First System Call
@@ -169,11 +162,10 @@ Let's write a simple program that directly uses a syscall without libc wrappers 
 Create [userspace/bin/syscall_demo.c](../userspace/bin/syscall_demo.c):
 
 ```c
-// Direct syscall demo - no libc needed (except for _start)
+// Direct syscall demo - bypasses libc wrappers
 
-// Syscall numbers (from kernel/inc/system/syscall.h)
-#define SYS_WRITE 4
-#define SYS_EXIT  1
+#include <stddef.h>
+#include <system/syscall_types.h>
 
 // Helper function to invoke syscalls
 static inline long syscall3(long number, long arg1, long arg2, long arg3)
@@ -188,55 +180,32 @@ static inline long syscall3(long number, long arg1, long arg2, long arg3)
     return result;
 }
 
-void _start(void)
+int main(void)
 {
     const char *message = "Hello from direct syscall!\n";
     int length = 27;
-    
+
     // sys_write(STDOUT, message, length)
-    syscall3(SYS_WRITE, 1, (long)message, length);
-    
-    // sys_exit(0)
-    syscall3(SYS_EXIT, 0, 0, 0);
+    syscall3(__NR_write, 1, (long)message, length);
+    return 0;
 }
 ```
 
 **What's happening:**
 
-1. `syscall3()` - Inline assembly that:
-   - Loads syscall number into `eax`
-   - Loads arguments into `ebx`, `ecx`, `edx`
-   - Executes `int 0x80`
-   - Reads return value from `eax`
-
-2. `_start()` - Entry point (no `main()` needed):
-   - Calls write syscall (4) with stdout (1), message pointer, and length
-   - Calls exit syscall (1) to terminate
-
-3. No libc - This is **bare metal** userspace programming
+- `syscall3()` loads the syscall number into `eax`, arguments into `ebx/ecx/edx`,
+  and executes `int 0x80`.
+- The program uses libc for startup/exit, but bypasses libc wrappers for the write.
 
 ### Build and Test
 
-Add to [userspace/bin/CMakeLists.txt](../userspace/bin/CMakeLists.txt):
-
-```cmake
-add_executable(syscall_demo syscall_demo.c)
-target_compile_options(syscall_demo PRIVATE
-    -nostdlib     # Don't link standard library
-    -nostartfiles # Don't use default _start
-)
-target_link_options(syscall_demo PRIVATE -nostdlib)
-install(TARGETS syscall_demo DESTINATION ${MENTOS_ROOT_PATH}/bin)
-```
-
-Build and test:
+Add `syscall_demo.c` to the `PROGRAM_LIST` in [userspace/bin/CMakeLists.txt](../userspace/bin/CMakeLists.txt) and build as usual:
 
 ```bash
 cd build
-make syscall_demo
-./qemu.sh
-# In MentOS:
-/bin/syscall_demo
+make programs
+make filesystem
+make qemu
 ```
 
 **Output:**
