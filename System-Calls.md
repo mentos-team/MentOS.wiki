@@ -158,7 +158,7 @@ Let's write a simple program that directly uses a syscall without libc wrappers 
 
 ### Example: Direct Syscall to Write
 
-Create [userspace/bin/syscall_demo.c](../userspace/bin/syscall_demo.c):
+Create [userspace/bin/syscall_demo.c](userspace/bin/syscall_demo.c):
 
 ```c
 // Direct syscall demo - bypasses libc wrappers

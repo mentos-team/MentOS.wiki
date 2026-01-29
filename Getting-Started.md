@@ -129,4 +129,3 @@ cmake .. -DCMAKE_C_COMPILER=i686-linux-gnu-gcc -DCMAKE_LINKER=i686-linux-gnu-ld
 ---
 
 **Next**: [[Building MentOS]] →
-
