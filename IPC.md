@@ -86,7 +86,7 @@ int main(void)
         int val;
     } arg;
     arg.val = 1;
-    semctl(semid, 0, SETVAL, arg);  // Set to 1 (unlocked)
+    semctl(semid, 0, SETVAL, &arg);  // Set to 1 (unlocked)
     
     // 2. LOCK (P operation - decrease semaphore)
     struct sembuf lock = {0, -1, 0};
@@ -139,7 +139,7 @@ int main(void)
     
     union semun { int val; } arg;
     arg.val = 0;
-    semctl(semid, 0, SETVAL, arg);
+    semctl(semid, 0, SETVAL, &arg);
     
     // Produce 10 items
     for (int i = 0; i < 10; i++) {
@@ -175,7 +175,7 @@ int main(void)
     }
     
     // Clean up
-    semctl(semid, 0, IPC_RMID);
+    semctl(semid, 0, IPC_RMID, NULL);
     return 0;
 }
 ```
@@ -210,7 +210,7 @@ int main(void)
     
     union semun { int val; } arg;
     arg.val = 0;
-    semctl(semid, 0, SETVAL, arg);  // Initialize to 0
+    semctl(semid, 0, SETVAL, &arg);  // Initialize to 0
     
     pid_t pid = fork();
     if (pid == 0) {
@@ -257,7 +257,7 @@ long semop(int semid, struct sembuf *ops, unsigned nsops);
 
 // Control
 union semun { int val; };
-long semctl(int semid, int semnum, int cmd, union semun arg);
+long semctl(int semid, int semnum, int cmd, union semun *arg);
 // cmd: GETVAL, SETVAL, IPC_RMID (remove), IPC_STAT
 ```
 
