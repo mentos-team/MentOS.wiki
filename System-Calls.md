@@ -517,7 +517,7 @@ Want to add a new syscall to MentOS? Here's the complete process.
 
 Let's add a simple `hello()` syscall that returns a greeting string.
 
-**Step 1: Add syscall number** in [mentos/inc/system/syscall.h](../blob/main/mentos/inc/system/syscall.h):
+**Step 1: Add syscall number** in [kernel/inc/system/syscall.h](../blob/main/kernel/inc/system/syscall.h):
 
 ```c
 #define __NR_exit         1
@@ -529,7 +529,7 @@ Let's add a simple `hello()` syscall that returns a greeting string.
 #define SYSCALL_NUMBER   62    // Update total count
 ```
 
-**Step 2: Implement kernel function** in [mentos/src/system/syscall.c](../blob/main/mentos/src/system/syscall.c):
+**Step 2: Implement kernel function** in [kernel/src/system/syscall.c](../blob/main/kernel/src/system/syscall.c):
 
 ```c
 /// @brief Returns a greeting message to userspace
@@ -558,7 +558,7 @@ int sys_hello(char *buffer, size_t size)
 }
 ```
 
-**Step 3: Register in syscall table** in [mentos/src/system/syscall.c](../blob/main/mentos/src/system/syscall.c):
+**Step 3: Register in syscall table** in [kernel/src/system/syscall.c](../blob/main/kernel/src/system/syscall.c):
 
 ```c
 /// System call handlers table
@@ -1025,11 +1025,11 @@ printk("syscall fork called\n");
 
 **Key Source Files:**
 
-- [mentos/inc/system/syscall.h](../blob/main/mentos/inc/system/syscall.h) - Syscall declarations
-- [mentos/src/system/syscall.c](../blob/main/mentos/src/system/syscall.c) - Syscall dispatcher and table
-- [mentos/src/process/](../blob/main/mentos/src/process/) - Process management syscalls
-- [mentos/src/fs/](../blob/main/mentos/src/fs/) - Filesystem syscalls
-- [mentos/src/ipc/](../blob/main/mentos/src/ipc/) - IPC syscalls
+- [kernel/inc/system/syscall.h](../blob/main/kernel/inc/system/syscall.h) - Syscall declarations
+- [kernel/src/system/syscall.c](../blob/main/kernel/src/system/syscall.c) - Syscall dispatcher and table
+- [kernel/src/process/](../blob/main/kernel/src/process/) - Process management syscalls
+- [kernel/src/fs/](../blob/main/kernel/src/fs/) - Filesystem syscalls
+- [kernel/src/ipc/](../blob/main/kernel/src/ipc/) - IPC syscalls
 - [lib/inc/](../blob/main/lib/inc/) - POSIX API headers
 - [lib/src/](../blob/main/lib/src/) - Syscall wrappers
 
