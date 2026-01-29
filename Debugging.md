@@ -21,14 +21,14 @@ cgdb --quiet --command=gdb.run
 
 ### Setup
 
-First, generate the `.gdbinit` file (only needed once or after rebuild):
+First, generate the `gdb.run` file (only needed once or after rebuild):
 
 ```bash
 cd build
 make gdbinit
 ```
 
-This creates a GDB initialization file that tells GDB where to find symbol information for all binaries.
+This creates a GDB command file that tells GDB where to find symbol information for all binaries.
 
 ### Debugging Session
 
@@ -101,7 +101,7 @@ MentOS will continue to the kernel's main function.
 ```gdb
 (gdb) break kmain
 (gdb) continue
-(gdb) break mem_init           # Break at memory init
+(gdb) break vmem_init          # Break at memory init
 (gdb) break vfs_init           # Break at VFS init
 ```
 
@@ -121,8 +121,8 @@ MentOS will continue to the kernel's main function.
 (gdb) break scheduler_pick_next_task
 (gdb) continue
 # Let scheduler run
-(gdb) print current_task->pid
-(gdb) print run_queue
+(gdb) print runqueue.curr->pid
+(gdb) print runqueue
 ```
 
 ### VSCode Debugging
@@ -206,7 +206,7 @@ void myfs_init(void)
 
 ### Viewing Logs
 
-Kernel logs appear in the terminal where you ran `make qemu`:
+Kernel logs appear in the terminal where you ran `make qemu` (or in `build/serial.log` when `EMULATOR_OUTPUT_TYPE=OUTPUT_LOG`):
 
 ```bash
 [BOOT  ] Bootloader starting...
