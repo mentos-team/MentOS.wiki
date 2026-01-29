@@ -162,7 +162,7 @@ ssize_t n = read(3, buf, 10);  // Read 10 bytes from fd #3
 
 - Path parsing: `kernel/src/fs/namei.c` (name to inode lookup)
 - File descriptor management: `kernel/src/fs/vfs.c`
-- Read/write operations: `kernel/src/fs/vfs.c`
+- Read/write operations: `kernel/src/fs/read_write.c` and `kernel/src/fs/vfs.c`
 
 ## 2. EXT2 Filesystem - "How Data Lives on Disk"
 
