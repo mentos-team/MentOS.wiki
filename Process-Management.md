@@ -133,13 +133,13 @@ Processes are scheduled from a run queue (`runqueue_t`) and can be in these stat
 - `EXIT_ZOMBIE`
 - `EXIT_DEAD`
 
-MentOS supports multiple scheduling algorithms (configured at build time). See [Scheduling](Scheduling.md) for a full overview.
+MentOS supports multiple scheduling algorithms (configured at build time). See [[Scheduling]] for a full overview.
 
 ## Signals (process-level events)
 
 Processes can receive POSIX-like signals. When a process exits, the kernel sends `SIGCHLD` to the parent.
 
-User-side APIs are defined in `<signal.h>` and `<sys/wait.h>` (for exit status macros). See [IPC](IPC.md) and [System Calls](System-Calls.md) for details.
+User-side APIs are defined in `<signal.h>` and `<sys/wait.h>` (for exit status macros). See [[IPC]] and [[System Calls]] for details.
 
 ## Teaching examples
 
@@ -207,7 +207,7 @@ int main(void)
 
 ## Related pages
 
-- [System Calls](System-Calls.md)
-- [Scheduling](Scheduling.md)
-- [IPC](IPC.md)
-- [Userspace Programs](Userspace-Programs.md)
+- [[System Calls]]
+- [[Scheduling]]
+- [[IPC]]
+- [[Userspace Programs]]
