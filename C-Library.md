@@ -1067,7 +1067,7 @@ int main() {
 
 ## Further Reading
 
-- [System Calls](System-Calls.md) - Available system calls
-- [Architecture](Architecture.md) - Program address space
-- [Development Guide](Development-Guide.md) - Using libc in programs
+- [[System Calls]] - Available system calls
+- [[Architecture]] - Program address space
+- [[Development Guide]] - Using libc in programs
 - POSIX Specifications - For detailed function behavior

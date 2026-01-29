@@ -1015,11 +1015,11 @@ printk("syscall fork called\n");
 
 ## Further Reading
 
-- [Kernel](Kernel.md) - Kernel architecture and components
-- [C Library](C-Library.md) - Standard library implementation
-- [IPC](IPC.md) - Inter-process communication mechanisms
-- [Filesystem](Filesystem.md) - VFS and filesystem details
-- [Programs](Programs.md) - Writing userspace programs
+- [[Kernel]] - Kernel architecture and components
+- [[C Library]] - Standard library implementation
+- [[IPC]] - Inter-process communication mechanisms
+- [[File Systems]] - VFS and filesystem details
+- [[Userspace Programs]] - Writing userspace programs
 
 ## See Also
 

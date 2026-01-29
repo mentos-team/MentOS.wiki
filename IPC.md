@@ -1398,7 +1398,7 @@ ipcrm -m SHMID    # Remove shared memory
 
 ## Further Reading
 
-- [System Calls](System-Calls.md) - Syscall details
-- [Kernel](Kernel.md) - IPC implementation in kernel
-- [Exercise-IPC-Messaging](Exercise-IPC-Messaging.md) - Create your own IPC syscalls
+- [[System Calls]] - Syscall details
+- [[Kernel]] - IPC implementation in kernel
+- [[System Calls]] - How to add new syscalls (see "Creating a New System Call" section)
 - POSIX Specifications - Standard behavior

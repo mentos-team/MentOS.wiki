@@ -462,10 +462,10 @@ Each program demonstrates different aspects of system programming. Check their s
 
 ## Further Reading
 
-- [C Library](C-Library.md) - Available libc functions
-- [System Calls](System-Calls.md) - Kernel interface reference
-- [Development Guide](Development-Guide.md) - Adding features
-- [Debugging](Debugging.md) - Debugging userspace programs
+- [[C Library]] - Available libc functions
+- [[System Calls]] - Kernel interface reference
+- [[Development Guide]] - Adding features
+- [[Debugging]] - Debugging userspace programs
 
 **Location:** `userspace/bin/login.c`
 
@@ -1424,7 +1424,7 @@ int main(int argc, char *argv[]) {
 
 ## Further Reading
 
-- [System Calls](System-Calls.md) - Syscalls used by programs
-- [C Library](C-Library.md) - Library functions available
-- [Development Guide](Development-Guide.md) - Writing new programs
-- [Filesystem](Filesystem.md) - How programs access storage
+- [[System Calls]] - Syscalls used by programs
+- [[C Library]] - Library functions available
+- [[Development Guide]] - Writing new programs
+- [[File Systems]] - How programs access storage

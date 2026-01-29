@@ -763,7 +763,7 @@ Over 60 system calls implemented across categories:
 - **User/Group** - getuid, setuid, getgid, setgid
 - **Misc** - ioctl, fcntl, uname, reboot
 
-See [System Calls](System-Calls.md) page for complete reference.
+See [[System Calls]] page for complete reference.
 
 ## Initialization Sequence
 
