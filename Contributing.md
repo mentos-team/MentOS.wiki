@@ -202,9 +202,10 @@ git push origin feature/add-tmpfs
 2. **Build documentation** (if you changed APIs):
 
    ```bash
-   cmake .. -DBUILD_DOCUMENTATION=ON
    make mentos_documentation
    ```
+
+   (Requires Doxygen; see output of `cmake ..` for detection.)
 
 3. **Check for errors**:
    - No compilation warnings
@@ -307,7 +308,7 @@ int main(void)
 Add to `userspace/tests/CMakeLists.txt`:
 
 ```cmake
-set(TESTS
+set(TEST_LIST
     # ... existing tests ...
     t_myfeature.c
 )
