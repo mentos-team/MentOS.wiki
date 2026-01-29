@@ -13,18 +13,14 @@ This launches QEMU with the bootloader.bin and filesystem.
 
 ## Login
 
-When MentOS boots, you'll see a login prompt:
-
-```bash
-MentOS login:
-```
+When MentOS boots, you'll be prompted for credentials.
 
 Use one of the usernames from `filesystem/etc/passwd`:
 
 - **root** - Root user (full privileges)
 - **user** - Regular user
 
-Default passwords are in `filesystem/etc/shadow` (currently system doesn't enforce passwords, you can just press Enter).
+Passwords are enforced and stored as SHA-256 hashes in `filesystem/etc/shadow`. If you need to change credentials, edit the shadow file before rebuilding `rootfs.img`.
 
 ## Shell Commands
 
@@ -76,25 +72,18 @@ make qemu-test
 
 ### Custom Memory Size
 
-Edit the Makefile or run QEMU manually:
+Edit the root CMakeLists (EMULATOR_FLAGS) or run QEMU manually:
 
 ```bash
-qemu-system-i386 -m 256M -kernel build/mentos/bootloader.bin -hda build/rootfs.img
+qemu-system-i386 -m 256M -kernel build/mentos/bootloader.bin -drive file=build/rootfs.img,format=raw,if=ide,index=0,media=disk
 ```
 
 ### Serial Output
 
-View kernel debug messages:
+Serial output is routed based on `EMULATOR_OUTPUT_TYPE`:
 
-```bash
-make qemu
-# In another terminal:
-tail -f qemu-serial.log
-```
-
-### Full Screen
-
-Press `Ctrl+Alt+F` in QEMU window (toggle).
+- `OUTPUT_STDIO` (default): output appears directly in the terminal running `make qemu`.
+- `OUTPUT_LOG`: output is written to `build/serial.log`.
 
 ### Exit QEMU
 
@@ -210,12 +199,7 @@ Reboot and select "MentOS" from GRUB menu.
 
 ### Enable Debug Output
 
-Kernel debug messages go to serial console. View them:
-
-```bash
-make qemu
-# Messages appear in terminal
-```
+Kernel debug messages go to the serial console and follow the same `EMULATOR_OUTPUT_TYPE` routing described above.
 
 ### Kernel Log Levels
 
@@ -300,7 +284,6 @@ Or simply close the QEMU window.
 - **[[Userspace Programs]]** - Learn about available programs
 - **[[Development Guide]]** - Add your own programs
 - **[[Debugging]]** - Debug kernel and programs
-- **[[Shell]]** - Learn shell features and scripting
 
 ---
 
