@@ -37,7 +37,7 @@ Edit `userspace/bin/CMakeLists.txt` and add your program to the list:
 
 ```cmake
 # Add the executables (manually).
-set(PROGRAMS
+set(PROGRAM_LIST
     cat.c
     chmod.c
     # ... existing programs ...
@@ -70,7 +70,7 @@ System calls allow userspace programs to request kernel services.
 
 ### 1. Define Syscall Number
 
-Edit `kernel/inc/system/syscall_types.h`:
+Edit `lib/inc/system/syscall_types.h`:
 
 ```c
 #define __NR_fork       2
@@ -84,8 +84,8 @@ Edit `kernel/inc/system/syscall_types.h`:
 Create `kernel/src/system/my_function.c`:
 
 ```c
-#include <process/process.h>
-#include <system/syscall.h>
+#include "process/scheduler.h"
+#include "system/printk.h"
 
 long sys_myfunction(int arg1, int arg2)
 {
@@ -93,7 +93,7 @@ long sys_myfunction(int arg1, int arg2)
     printk("sys_myfunction called with %d, %d\n", arg1, arg2);
     
     // Access current process
-    task_struct *task = get_current_process();
+    task_struct *task = scheduler_get_current_process();
     
     // Return value
     return arg1 + arg2;
@@ -107,16 +107,8 @@ Edit `kernel/src/system/syscall.c`:
 ```c
 long sys_myfunction(int arg1, int arg2); // Declare
 
-// In syscall_handler():
-switch (syscall_number) {
-    case __NR_fork:
-        return sys_fork(f);
-    // ... existing cases ...
-    case __NR_myfunction:
-        return sys_myfunction(arg0, arg1);  ← Add handler
-    default:
-        return -ENOSYS;
-}
+// In syscall_init():
+sys_call_table[__NR_myfunction] = (SystemCall)sys_myfunction;
 ```
 
 ### 4. Create Userspace Wrapper
@@ -124,12 +116,15 @@ switch (syscall_number) {
 Create `lib/src/unistd/myfunction.c`:
 
 ```c
-#include <unistd.h>
-#include <sys/syscall.h>
+#include "errno.h"
+#include "system/syscall_types.h"
+#include "unistd.h"
 
 int myfunction(int arg1, int arg2)
 {
-    return _syscall2(__NR_myfunction, arg1, arg2);
+    long __res;
+    __inline_syscall_2(__res, myfunction, arg1, arg2);
+    __syscall_return(int, __res);
 }
 ```
 
@@ -175,7 +170,7 @@ Create `kernel/src/drivers/mydevice.c`:
 
 ```c
 #include <io/port_io.h>
-#include <klib/printk.h>
+#include <system/printk.h>
 
 #define MYDEVICE_PORT 0x3F8  // Example I/O port
 
@@ -254,8 +249,8 @@ make
    void scheduler_custom_enqueue(task_struct *task);
    ```
 
-3. Register in `kernel/CMakeLists.txt`
-4. Add CMake option in root `CMakeLists.txt`
+3. Register in `kernel/CMakeLists.txt` (add a new entry to `SCHEDULER_TYPES`)
+4. Add your implementation to `kernel/src/process/` (sources are picked up automatically)
 
 ## Adding File System Support
 
@@ -265,23 +260,19 @@ Create `kernel/src/fs/myfs.c`:
 
 ```c
 #include <fs/vfs.h>
+#include <fs/vfs_types.h>
 
-static vfs_file_operations_t myfs_file_ops = {
-    .open_f    = myfs_open,
-    .close_f   = myfs_close,
-    .read_f    = myfs_read,
-    .write_f   = myfs_write,
-};
+static vfs_file_t *myfs_mount_callback(const char *path, const char *device);
 
-static vfs_sys_operations_t myfs_sys_ops = {
-    .mount_f   = myfs_mount,
-    .umount_f  = myfs_umount,
+static file_system_type_t myfs_file_system_type = {
+    .name  = "myfs",
+    .fs_flags = 0,
+    .mount = myfs_mount_callback,
 };
 
 int myfs_init(void)
 {
-    // Register filesystem
-    return vfs_register_filesystem("myfs", &myfs_sys_ops);
+    return vfs_register_filesystem(&myfs_file_system_type);
 }
 ```
 
@@ -367,10 +358,8 @@ printf("Debug: x=%d, y=%d\n", x, y);
 
 ```bash
 make qemu-gdb
-# In another terminal:
-gdb
-(gdb) break sys_myfunction
-(gdb) continue
+# In another terminal (from build/):
+gdb --quiet --command=gdb.run
 ```
 
 ### 4. Check Logs
@@ -412,16 +401,16 @@ int CalculateSum(int a, int b)
 ### Getting Current Process
 
 ```c
-#include <process/process.h>
+#include <process/scheduler.h>
 
-task_struct *current = get_current_process();
+task_struct *current = scheduler_get_current_process();
 pid_t pid = current->pid;
 ```
 
 ### Allocating Memory in Kernel
 
 ```c
-#include <mem/kmem.h>
+#include <mem/alloc/slab.h>
 
 void *ptr = kmalloc(size);
 // Use ptr
@@ -431,13 +420,10 @@ kfree(ptr);
 ### Copying Data Between Kernel/User Space
 
 ```c
-#include <mem/vmem.h>
+#include <mem/mm/vmem.h>
 
-// User to kernel
-copy_from_user(kernel_buf, user_ptr, size);
-
-// Kernel to user
-copy_to_user(user_ptr, kernel_buf, size);
+// Copy between address spaces (src/dst are mm_struct_t* + virtual addrs)
+vmem_memcpy(dst_mm, dst_vaddr, src_mm, src_vaddr, size);
 ```
 
 ### File Operations
