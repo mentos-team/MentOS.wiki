@@ -44,7 +44,7 @@ The kernel runs in **ring 0** (privileged mode) while your programs run in **rin
 │  │               │  │              │  │           │ │
 │  │ • Keyboard    │  │ • Timer      │  │ • Pipes   │ │
 │  │ • Disk (ATA)  │  │ • Syscalls   │  │ • Signals │ │
-│  │ • Video (VGA) │  │ • Exceptions │  │ • Sockets │ │
+│  │ • RTC/PS2     │  │ • Exceptions │  │ • SysV IPC│ │
 │  └───────────────┘  └──────────────┘  └───────────┘ │
 └─────────────────┬────────────────────────────────────┘
                   │
@@ -82,39 +82,39 @@ This happens 100 times per second, so it feels seamless!
 
 ### Key Data Structure: task_struct
 
-Every running program is represented by a `task_struct` (see `kernel/inc/process/task.h`):
+Every running program is represented by a `task_struct` (see `kernel/inc/process/process.h`):
 
 ```c
-struct task_struct {
-    pid_t pid;                      // Process ID (unique number)
-    char name[256];                 // Program name
-    
-    // CPU state
-    uint32_t esp;                   // Stack pointer
-    uint32_t eip;                   // Instruction pointer (where to resume)
-    uint32_t eflags;                // CPU flags
-    
-    // Memory
-    struct mm_struct *mm;           // Memory maps (page tables)
-    
+typedef struct task_struct {
+    pid_t pid;                  // Process ID
+    __volatile__ long state;    // TASK_RUNNING, TASK_STOPPED, etc.
+
     // Scheduling
-    uint32_t state;                 // RUNNING, READY, BLOCKED, ZOMBIE
-    int priority;                   // Higher = more CPU time
-    uint32_t vruntime;              // Virtual runtime (for CFS scheduler)
-    
-    // Family tree
-    struct task_struct *parent;     // Who created this process (fork)
-    struct list_head children;      // Child processes
-    
+    list_head_t run_list;
+    sched_entity_t se;
+
+    // CPU/FPU state
+    thread_struct_t thread;
+
+    // Memory
+    mm_struct_t *mm;
+
     // Files
-    struct file *fd_list[MAX_FD];   // Open files (0=stdin, 1=stdout, 2=stderr, 3+)
-    
+    vfs_file_descriptor_t *fd_list;
+    int max_fd;
+
     // Signals
-    sighandler_t signals[NSIG];     // Signal handlers
-};
+    sighand_t sighand;
+    sigset_t blocked;
+    sigpending_t pending;
+
+    // Misc
+    char name[TASK_NAME_MAX_LENGTH];
+    char cwd[PATH_MAX];
+} task_struct;
 ```
 
-**MentOS Implementation:** See `kernel/inc/process/task.h` for full definition and `kernel/src/process/` for task management code.
+**MentOS Implementation:** See `kernel/inc/process/process.h` for full definition and `kernel/src/process/` for task management code.
 
 **Real-world analogy:** Think of `task_struct` as a "snapshot" of a program. The kernel can freeze any program, save its snapshot, load another program's snapshot, and resume it - like saving your game progress!
 
@@ -179,23 +179,29 @@ if (pid == 0) {
 **What happens in the kernel:**
 
 ```c
-// kernel/src/process/fork.c
-pid_t sys_fork(void)
+// kernel/src/process/process.c
+pid_t sys_fork(pt_regs_t *f)
 {
-    task_struct *parent = current;      // Current running process
-    task_struct *child  = kmalloc(...);  // Allocate new task_struct
-    
-    // Copy parent's data
-    child->pid = next_pid++;
-    child->parent = parent;
-    memcpy(child->mm, parent->mm);      // Copy memory maps (with COW)
-    copy_file_descriptors(child, parent);
-    
-    // Add to scheduler
-    scheduler_add_task(child);
-    
-    return child->pid;  // Return child PID to parent
-                        // Return 0 to child
+    task_struct *current = scheduler_get_current_process();
+    scheduler_store_context(f, current);
+
+    task_struct *proc = __alloc_task(current, current, current->name);
+    proc->mm = mm_clone(current->mm);
+
+    // Child returns 0
+    proc->thread.regs.eax = 0;
+    proc->thread.regs.eflags |= EFLAG_IF;
+
+    // Inherit ids
+    proc->sid  = current->sid;
+    proc->pgid = current->pgid;
+    proc->uid  = current->uid;
+    proc->ruid = current->ruid;
+    proc->gid  = current->gid;
+    proc->rgid = current->rgid;
+
+    scheduler_enqueue_task(proc);
+    return proc->pid;
 }
 ```
 
@@ -325,7 +331,7 @@ User Program:
 VFS Layer:
    vfs_open("/home/user/file.txt")
    → Parse path: / → home → user → file.txt
-   → Find inode for "file.txt"
+   → Resolve to a filesystem object
    → Create vfs_file_t structure
    → Return file descriptor (integer)
         ↓
@@ -344,36 +350,34 @@ ATA Disk Driver:
 
 ### Key Data Structures
 
-**inode** - Represents a file's metadata:
+MentOS exposes VFS objects via `vfs_file_t` and related types (see `kernel/inc/fs/vfs_types.h`):
 
 ```c
-struct vfs_inode {
-    ino_t ino;              // Inode number (unique per filesystem)
-    mode_t mode;            // Type (file/directory/symlink) + permissions
-    uid_t uid;              // Owner
-    off_t size;             // File size in bytes
-    time_t mtime;           // Last modification time
-    uint32_t blocks[15];    // Pointers to data blocks on disk
-};
-```
+typedef struct vfs_file {
+    char name[NAME_MAX];
+    void *device;
+    uint32_t mask;
+    uint32_t uid;
+    uint32_t gid;
+    uint32_t flags;
+    uint32_t ino;
+    uint32_t length;
+    uint32_t open_flags;
+    size_t f_pos;
+    vfs_file_operations_t *fs_operations;
+} vfs_file_t;
 
-**dentry** - Directory entry (name → inode mapping):
+typedef struct super_block {
+    char name[NAME_MAX];
+    char path[PATH_MAX];
+    struct vfs_file *root;
+    file_system_type_t *type;
+} super_block_t;
 
-```c
-struct vfs_dentry {
-    char name[256];         // File name
-    vfs_inode_t *inode;     // Points to inode
-};
-```
-
-**file** - An open file instance:
-
-```c
-struct vfs_file {
-    vfs_inode_t *ino;       // Which file
-    unsigned long f_pos;    // Current read/write position
-    int f_flags;            // O_RDONLY, O_WRONLY, O_RDWR, O_APPEND
-};
+typedef struct vfs_file_descriptor {
+    struct vfs_file *file_struct;
+    int flags_mask;
+} vfs_file_descriptor_t;
 ```
 
 See [[File Systems]] for complete details.
@@ -384,7 +388,7 @@ See [[File Systems]] for complete details.
 
 **The Solution:** **Interrupts** - hardware signals that pause the CPU and run a handler function.
 
-**MentOS Implementation:** `kernel/src/arch/i386/` (interrupt setup), `kernel/src/interrupt/` (IDT, handlers)
+**MentOS Implementation:** `kernel/src/descriptor_tables/` (GDT/IDT setup) and `kernel/src/hardware/` (timer/IRQ handling)
 
 ### Types of Interrupts
 
