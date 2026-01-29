@@ -158,7 +158,7 @@ Let's write a simple program that directly uses a syscall without libc wrappers 
 
 ### Example: Direct Syscall to Write
 
-Create [userspace/bin/syscall_demo.c](userspace/bin/syscall_demo.c):
+Create [userspace/bin/syscall_demo.c](blob/main/userspace/bin/syscall_demo.c):
 
 ```c
 // Direct syscall demo - bypasses libc wrappers
@@ -198,7 +198,7 @@ int main(void)
 
 ### Build and Test
 
-Add `syscall_demo.c` to the `PROGRAM_LIST` in [userspace/bin/CMakeLists.txt](../userspace/bin/CMakeLists.txt) and build as usual:
+Add `syscall_demo.c` to the `PROGRAM_LIST` in [userspace/bin/CMakeLists.txt](blob/main/userspace/bin/CMakeLists.txt) and build as usual:
 
 ```bash
 cd build
@@ -517,7 +517,7 @@ Want to add a new syscall to MentOS? Here's the complete process.
 
 Let's add a simple `hello()` syscall that returns a greeting string.
 
-**Step 1: Add syscall number** in [mentos/inc/system/syscall.h](../mentos/inc/system/syscall.h):
+**Step 1: Add syscall number** in [mentos/inc/system/syscall.h](blob/main/mentos/inc/system/syscall.h):
 
 ```c
 #define __NR_exit         1
@@ -529,7 +529,7 @@ Let's add a simple `hello()` syscall that returns a greeting string.
 #define SYSCALL_NUMBER   62    // Update total count
 ```
 
-**Step 2: Implement kernel function** in [mentos/src/system/syscall.c](../mentos/src/system/syscall.c):
+**Step 2: Implement kernel function** in [mentos/src/system/syscall.c](blob/main/mentos/src/system/syscall.c):
 
 ```c
 /// @brief Returns a greeting message to userspace
@@ -558,7 +558,7 @@ int sys_hello(char *buffer, size_t size)
 }
 ```
 
-**Step 3: Register in syscall table** in [mentos/src/system/syscall.c](../mentos/src/system/syscall.c):
+**Step 3: Register in syscall table** in [mentos/src/system/syscall.c](blob/main/mentos/src/system/syscall.c):
 
 ```c
 /// System call handlers table
@@ -571,7 +571,7 @@ static uintptr_t syscall_table[SYSCALL_NUMBER] = {
 };
 ```
 
-**Step 4: Add libc wrapper** in [lib/inc/unistd.h](../lib/inc/unistd.h):
+**Step 4: Add libc wrapper** in [lib/inc/unistd.h](blob/main/lib/inc/unistd.h):
 
 ```c
 /// Get greeting from kernel
@@ -581,7 +581,7 @@ static uintptr_t syscall_table[SYSCALL_NUMBER] = {
 int hello(char *buffer, size_t size);
 ```
 
-And in [lib/src/unistd/hello.c](../lib/src/unistd/hello.c):
+And in [lib/src/unistd/hello.c](blob/main/lib/src/unistd/hello.c):
 
 ```c
 #include <unistd.h>
@@ -611,7 +611,7 @@ int hello(char *buffer, size_t size)
 }
 ```
 
-**Step 5: Test it!** Create [userspace/bin/hello_test.c](../userspace/bin/hello_test.c):
+**Step 5: Test it!** Create [userspace/bin/hello_test.c](blob/main/userspace/bin/hello_test.c):
 
 ```c
 #include <unistd.h>
@@ -1025,13 +1025,13 @@ printk("syscall fork called\n");
 
 **Key Source Files:**
 
-- [mentos/inc/system/syscall.h](../mentos/inc/system/syscall.h) - Syscall declarations
-- [mentos/src/system/syscall.c](../mentos/src/system/syscall.c) - Syscall dispatcher and table
-- [mentos/src/process/](../mentos/src/process/) - Process management syscalls
-- [mentos/src/fs/](../mentos/src/fs/) - Filesystem syscalls
-- [mentos/src/ipc/](../mentos/src/ipc/) - IPC syscalls
-- [lib/inc/](../lib/inc/) - POSIX API headers
-- [lib/src/](../lib/src/) - Syscall wrappers
+- [mentos/inc/system/syscall.h](blob/main/mentos/inc/system/syscall.h) - Syscall declarations
+- [mentos/src/system/syscall.c](blob/main/mentos/src/system/syscall.c) - Syscall dispatcher and table
+- [mentos/src/process/](blob/main/mentos/src/process/) - Process management syscalls
+- [mentos/src/fs/](blob/main/mentos/src/fs/) - Filesystem syscalls
+- [mentos/src/ipc/](blob/main/mentos/src/ipc/) - IPC syscalls
+- [lib/inc/](blob/main/lib/inc/) - POSIX API headers
+- [lib/src/](blob/main/lib/src/) - Syscall wrappers
 
 **External References:**
 
