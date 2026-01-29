@@ -452,6 +452,13 @@ pr_info("Operation took %llu cycles\n", end - start);
 
 ## Hands-On Exercises
 
+**Note:** For each example program below, add the source file to `userspace/bin/CMakeLists.txt`, then rebuild:
+
+```bash
+make programs
+make filesystem
+```
+
 ### Exercise 1: Debug a Segmentation Fault
 
 **Goal:** Use GDB to find and fix a crash.
@@ -475,19 +482,20 @@ int main(int argc, char *argv[]) {
 
 **Steps:**
 
-1. Compile normally: `make buggy_segfault`
+1. Compile and rebuild the filesystem: `make programs && make filesystem`
 2. In MentOS, run without arguments: `/bin/buggy_segfault` → Crashes!
 3. Connect GDB and set breakpoint:
 
-   ```gdb
-   make qemu-gdb
-   # In GDB:
-   (gdb) b main
-   (gdb) c
-   (gdb) n              # Step through
-   (gdb) print argv     # Inspect arguments
-   (gdb) print argv[1]  # NULL!
-   ```
+    ```gdb
+    make qemu-gdb
+    # In another terminal (from build/):
+    gdb --quiet --command=gdb.run
+    (gdb) b main
+    (gdb) c
+    (gdb) n              # Step through
+    (gdb) print argv     # Inspect arguments
+    (gdb) print argv[1]  # NULL!
+    ```
 
 4. **Fix:** Add argument checking:
 
@@ -694,9 +702,11 @@ int main() {
 
 1. Start GDB kernel debugging:
 
-   ```bash
-   make qemu-gdb
-   ```
+    ```bash
+    make qemu-gdb
+    # In another terminal (from build/):
+    gdb --quiet --command=gdb.run
+    ```
 
 2. Set kernel breakpoint:
 
