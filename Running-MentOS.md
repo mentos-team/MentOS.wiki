@@ -6,6 +6,7 @@ The simplest way to run MentOS:
 
 ```bash
 cd build
+make filesystem
 make qemu
 ```
 
@@ -67,6 +68,8 @@ make qemu-test
 **Boots**: Runs `runtests` as init process instead of shell  
 **Purpose**: Runs all test programs automatically  
 **Use for**: Automated testing, CI/CD
+
+Note: `qemu-test` runs QEMU in `-nographic` mode and writes serial output to `build/test.log`.
 
 ## QEMU Options
 
