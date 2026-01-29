@@ -70,7 +70,6 @@ Userspace Program                  Kernel
 - `edx` - Third argument
 - `esi` - Fourth argument
 - `edi` - Fifth argument
-- `ebp` - Sixth argument
 
 **Return:**
 
