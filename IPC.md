@@ -242,7 +242,7 @@ int main(void)
 
 ```c
 // Create/get semaphore set
-int semid = semget(key_t key, int nsems, int flags);
+long semid = semget(key_t key, int nsems, int flags);
 // key: IPC key (use ftok() or hard-coded number)
 // nsems: number of semaphores in set
 // flags: IPC_CREAT | IPC_EXCL | 0666 (permissions)
@@ -253,11 +253,11 @@ struct sembuf {
     short sem_op;            // Operation: <0=wait, >0=signal, 0=wait-for-zero
     short sem_flg;           // IPC_NOWAIT, SEM_UNDO
 };
-int semop(int semid, struct sembuf *ops, unsigned nsops);
+long semop(int semid, struct sembuf *ops, unsigned nsops);
 
 // Control
 union semun { int val; };
-int semctl(int semid, int semnum, int cmd, union semun arg);
+long semctl(int semid, int semnum, int cmd, union semun arg);
 // cmd: GETVAL, SETVAL, IPC_RMID (remove), IPC_STAT
 ```
 
