@@ -26,24 +26,30 @@ sudo apt-get install -y gdb cgdb
 
 ### ARM Systems (Ubuntu ARM / Apple Silicon)
 
-For ARM-based Linux (e.g., Apple Silicon using UTM/Parallels), install the i686 bare-metal cross-compiler:
+For ARM-based Linux, you need `i686-elf-gcc` (bare-metal cross-compiler). This is required because `tools/toolchain-i686-elf.cmake` specifically expects it.
+
+**Option 1: Check your distribution's package manager** (easiest if available):
 
 ```bash
-# For Ubuntu ARM, you may need to build i686-elf-gcc from source or use a package manager
-# Option 1: Using crosstool-ng (recommended)
-wget http://crosstool-ng.github.io/download/crosstool-ng/crosstool-ng-1.25.0.tar.xz
-tar xf crosstool-ng-1.25.0.tar.xz
-cd crosstool-ng-1.25.0
-./configure --prefix=$HOME/.local
-make install
-$HOME/.local/bin/ct-ng i686-elf
-$HOME/.local/bin/ct-ng build
-
-# Option 2: Using distro packages (if available)
-# Check your distribution's package manager for gcc-i686-elf
+apt-cache search i686-elf-gcc
+apt-get install gcc-i686-elf
 ```
 
-Then use the toolchain file when building (see [[Building MentOS]]).
+If `gcc-i686-elf` is not in your repos, try:
+
+**Option 2: Use a pre-built toolchain** (recommended):
+
+Download pre-built `i686-elf` toolchains from:
+
+- [kernel.org toolchains](https://www.kernel.org/pub/tools/crosstool/)
+- [newos.org toolchains](https://newos.org/toolchains/)
+- [osdev.org community](https://wiki.osdev.org/GCC_Cross-Compiler#Prebuilt_Toolchains)
+
+**Option 3: Build from source** (complex):
+
+See [osdev.org's GCC Cross-Compiler guide](https://wiki.osdev.org/GCC_Cross-Compiler) for detailed instructions using crosstool-ng or source builds.
+
+Once installed and in your `$PATH`, use the toolchain file when building (see [[Building MentOS]]).
 
 ### macOS
 
@@ -133,11 +139,11 @@ If it's too old, install from the official CMake website or use a PPA.
 
 ### Cross-compilation Issues
 
-If you're on ARM and get compilation errors, ensure you're using the cross-compiler:
+If you're on ARM and get compilation errors:
 
-```bash
-cmake .. -DCMAKE_C_COMPILER=i686-linux-gnu-gcc -DCMAKE_LINKER=i686-linux-gnu-ld
-```
+1. Verify the cross-compiler is installed: `i686-elf-gcc --version`
+2. Ensure you're using the toolchain file: `cmake .. -DCMAKE_TOOLCHAIN_FILE=../tools/toolchain-i686-elf.cmake`
+3. Do NOT use manual `-DCMAKE_C_COMPILER` flags - the toolchain file handles this
 
 ---
 
