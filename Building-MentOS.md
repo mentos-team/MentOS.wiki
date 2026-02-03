@@ -19,17 +19,19 @@ This will compile:
 - The C library
 - All userspace programs and tests
 
-## ARM / Cross-compilation Build
+## Cross-compilation Build
 
-For ARM-based systems (Apple Silicon, Ubuntu ARM):
+For non-x86 host systems (Apple Silicon, Ubuntu ARM, etc.), use the provided toolchain file:
 
 ```bash
 cd MentOS
 mkdir build
 cd build
-cmake .. -DCMAKE_C_COMPILER=i686-linux-gnu-gcc -DCMAKE_LINKER=i686-linux-gnu-ld
+cmake .. -DCMAKE_TOOLCHAIN_FILE=../tools/toolchain-i686-elf.cmake
 make
 ```
+
+The toolchain file automatically configures CMake to use the i686-elf cross-compiler with correct flags for bare-metal compilation.
 
 ## Build Targets
 

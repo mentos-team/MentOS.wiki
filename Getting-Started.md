@@ -26,15 +26,28 @@ sudo apt-get install -y gdb cgdb
 
 ### ARM Systems (Ubuntu ARM / Apple Silicon)
 
-For ARM-based Linux (e.g., Apple Silicon using UTM/Parallels), install a cross-compilation toolchain:
+For ARM-based Linux (e.g., Apple Silicon using UTM/Parallels), install the i686 bare-metal cross-compiler:
 
 ```bash
-sudo apt-get install -y gcc-i686-linux-gnu binutils-i686-linux-gnu libc6-dev-i386-cross
+# For Ubuntu ARM, you may need to build i686-elf-gcc from source or use a package manager
+# Option 1: Using crosstool-ng (recommended)
+wget http://crosstool-ng.github.io/download/crosstool-ng/crosstool-ng-1.25.0.tar.xz
+tar xf crosstool-ng-1.25.0.tar.xz
+cd crosstool-ng-1.25.0
+./configure --prefix=$HOME/.local
+make install
+$HOME/.local/bin/ct-ng i686-elf
+$HOME/.local/bin/ct-ng build
+
+# Option 2: Using distro packages (if available)
+# Check your distribution's package manager for gcc-i686-elf
 ```
+
+Then use the toolchain file when building (see [[Building MentOS]]).
 
 ### macOS
 
-For macOS, you'll need to install cross-compilation tools using Homebrew (or a manual toolchain):
+For macOS, install the i686 bare-metal cross-compiler using Homebrew:
 
 ```bash
 brew install i686-elf-gcc
@@ -43,7 +56,7 @@ brew install cmake
 brew install qemu
 ```
 
-When building MentOS on macOS, you must use the provided toolchain file:
+When building MentOS on macOS, always use the provided toolchain file:
 
 ```bash
 cd MentOS
@@ -52,7 +65,7 @@ cmake .. -DCMAKE_TOOLCHAIN_FILE=../tools/toolchain-i686-elf.cmake
 make
 ```
 
-The toolchain file configures CMake to use an `i686-elf-gcc` cross-compiler instead of the native macOS compiler.
+The toolchain file (`tools/toolchain-i686-elf.cmake`) configures CMake to use the `i686-elf-gcc` cross-compiler with the correct bare-metal compilation flags.
 
 ## Verify Installation
 
