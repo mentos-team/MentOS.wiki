@@ -19,6 +19,7 @@ MentOS (Mentoring Operating System) is an open-source educational operating syst
 ## 🛠️ Advanced Topics
 
 - **[[Debugging]]** - GDB debugging and kernel logging
+- **[[Unit Testing]]** - Writing kernel unit tests safely
 - **[[Scheduling]]** - CPU scheduling algorithms
 - **[[System Calls]]** - Adding and using system calls
 - **[[File Systems]]** - EXT2 and VFS implementation
@@ -103,6 +104,7 @@ Choose a path based on your interests and experience level:
 - **How programs communicate with kernel** → [[System Calls]]
 - **How the OS starts** → [[Bootloader]]
 - **How to write a program** → [[Userspace Programs]] → [[Development Guide]]
+- **How to test my kernel changes** → [[Unit Testing]]
 - **How to debug issues** → [[Debugging]]
 - **How to contribute code** → [[Contributing]]
 
