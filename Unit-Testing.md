@@ -20,81 +20,6 @@ Testing during kernel initialization has several advantages:
 
 ---
 
-## The Three-Tier Testing Strategy
-
-### Tier 1: Read-Only Verification ✅ (Safest)
-
-Verify kernel state without any modifications. This is the preferred approach.
-
-```c
-TEST(gdt_initialization_check)
-{
-    TEST_SECTION_START("Verify GDT initialization");
-    
-    // Just read and verify - zero side effects
-    ASSERT(gdt[0].access == 0x00);  // Null descriptor
-    ASSERT(gdt[1].access != 0x00);  // Code descriptor present
-    
-    TEST_SECTION_END();
-}
-```
-
-**What you can test:**
-
-- Structure sizes and fields
-- Initialization state
-- Constants and defined values
-- Data relationships
-
-### Tier 2: Copy-Based Testing ✅ (Safe)
-
-Work with **copies** of kernel structures, never the real ones.
-
-```c
-TEST(gdt_field_layout)
-{
-    TEST_SECTION_START("Verify GDT field layout");
-    
-    gdt_descriptor_t copy;
-    ASSERT(test_gdt_safe_copy(1, &copy) == 0);  // Safe copy
-    
-    // Analyze the copy without affecting the real GDT
-    uint32_t base = (copy.base_high << 24) | 
-                    (copy.base_middle << 16) | 
-                    (copy.base_low);
-    ASSERT_MSG(base == 0, "Kernel code base should be 0");
-    
-    TEST_SECTION_END();
-}
-```
-
-**What you can test:**
-
-- Field calculations and bitfield layouts
-- Structure format verification
-- Data extraction without modification
-
-### Tier 3: API Boundary Testing ⚠️ (Use Rarely)
-
-Test API correctness using only safe, unused entries or API bounds checking.
-
-```c
-TEST(gdt_bounds_api)
-{
-    TEST_SECTION_START("Verify GDT API bounds");
-    
-    // Test that invalid indices are rejected
-    ASSERT(test_gdt_safe_copy(GDT_SIZE, NULL) == -1);
-    ASSERT(test_gdt_safe_copy(99999, NULL) == -1);
-    
-    TEST_SECTION_END();
-}
-```
-
-**When to use:** Only when testing error handling or non-essential indices.
-
----
-
 ## How to Write a Unit Test
 
 ### Step 1: Create the Test File
@@ -143,41 +68,23 @@ TEST(descriptive_test_name)
 }
 ```
 
-### Step 3: Add to CMakeLists.txt
-
-Edit `kernel/src/tests/CMakeLists.txt`:
-
-```cmake
-# Add your test source
-target_sources(mentos_tests PRIVATE
-    unit/test_myfeature.c
-)
-```
-
-### Step 4: Enable Tests in Build
-
-Edit root `CMakeLists.txt`:
-
-```cmake
-# Enable unit tests (default: ON)
-option(ENABLE_UNIT_TESTS "Enable kernel unit tests" ON)
-
-if(ENABLE_UNIT_TESTS)
-    add_subdirectory(kernel/src/tests)
-    target_compile_definitions(mentos PUBLIC ENABLE_UNIT_TESTS)
-endif()
-```
-
-### Step 5: Build and Test
+### Step 3: Build and Run
 
 ```bash
 cd build
-cmake ..              # Tests enabled by default
+cmake ..
 make
 make qemu             # Kernel will run tests during boot
 ```
 
-Tests output appears in the kernel log with `[TUNIT]` prefix.
+Tests are auto-discovered and executed during kernel initialization. Output appears in the kernel log with `[TUNIT]` prefix.
+
+To enable/disable tests at build time:
+
+```bash
+cmake .. -DENABLE_KERNEL_TESTS=ON   # Enable tests
+cmake .. -DENABLE_KERNEL_TESTS=OFF  # Disable tests (faster boot)
+```
 
 ---
 
@@ -519,12 +426,6 @@ Tests execute automatically during kernel boot in `kmain()`:
 4. Results printed to kernel log with [TUNIT] prefix
 5. If all pass: OS continues normally
 6. If any fail: Kernel panics with error details
-```
-
-To disable tests and boot faster:
-
-```bash
-cmake .. -DENABLE_UNIT_TESTS=OFF
 ```
 
 ---
