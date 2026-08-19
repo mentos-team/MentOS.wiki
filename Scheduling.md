@@ -2,11 +2,67 @@ CPU scheduling algorithms in MentOS.
 
 ## Overview
 
-MentOS supports multiple scheduling algorithms, configurable at build time. The scheduler determines which process runs on the CPU and for how long.
+The scheduler answers two separate questions, and it is worth keeping them apart from the very
+beginning:
+
+1. **Scheduling policy** — *which* runnable task should run next? This is the algorithm
+   (Round-Robin, CFS, EDF, ...). In MentOS it lives in
+   `kernel/src/process/scheduler_algorithm.c`.
+2. **Context switch** — *how* do we stop one task and resume another? Saving and restoring
+   registers, switching the page directory, updating the TSS kernel stack. In MentOS this lives
+   in `kernel/src/process/scheduler.c` and is the same code no matter which policy you pick.
+
+Changing the policy changes nothing about the mechanism. Most of this page is about the policy.
+
+## Implementation status — read this first
+
+MentOS lets you **select** a scheduling policy at configure time:
+
+```cmake
+# kernel/CMakeLists.txt
+set(SCHEDULER_TYPES SCHEDULER_RR SCHEDULER_PRIORITY SCHEDULER_CFS
+                    SCHEDULER_EDF SCHEDULER_RM SCHEDULER_AEDF)
+set(SCHEDULER_TYPE "SCHEDULER_RR" CACHE STRING "...")
+```
+
+Selectable is not the same as implemented. In the current tree:
+
+| Policy | CMake value | Status |
+|---|---|---|
+| Round-Robin | `SCHEDULER_RR` (default) | **Complete.** `__scheduler_rr()` is fully written. |
+| Priority | `SCHEDULER_PRIORITY` | **Teaching scaffold.** The comparison and the `min` initialiser are literal `/*...*/` gaps. |
+| CFS | `SCHEDULER_CFS` | **Teaching scaffold.** The vruntime comparison is a `/* ... */` gap. |
+| EDF | `SCHEDULER_EDF` | **Teaching scaffold.** |
+| RM | `SCHEDULER_RM` | **Teaching scaffold.** |
+| AEDF | `SCHEDULER_AEDF` | **Teaching scaffold.** |
+
+Each scaffold is written as:
+
+```c
+static inline task_struct *__scheduler_cfs(runqueue_t *runqueue, bool_t skip_periodic)
+{
+#ifdef SCHEDULER_CFS
+    /* ... the part you are asked to write ... */
+    return next;
+#else
+    return __scheduler_rr(runqueue, skip_periodic);   // fallback when not selected
+#endif
+}
+```
+
+so a build configured with, say, `SCHEDULER_CFS` will compile and boot, but will not behave like
+CFS until the gaps are filled in. **If you switch `SCHEDULER_TYPE` and see no behavioural
+change, that is why — not a bug in your test.**
+
+This is deliberate: these are the exercises the course is built around. The algorithm
+descriptions below are therefore best read as *specifications of what you are being asked to
+implement*, with Round-Robin as the worked example.
 
 ## Available Schedulers
 
 ### 1. Round-Robin (RR)
+
+> **Status: implemented and default.** `__scheduler_rr()`.
 
 **Type**: Time-sharing, preemptive  
 **Best for**: General-purpose, interactive systems
@@ -31,9 +87,18 @@ cmake .. -DSCHEDULER_TYPE=SCHEDULER_RR
 - **Low overhead**: Minimal scheduling overhead
 - **Poor for real-time**: No priority or deadline support
 
-**Time Quantum**: Driven by timer ticks (see `kernel/inc/hardware/timer.h` and `scheduler_run()` logic)
+**Time Quantum**: Driven by timer ticks. MentOS programs the PIT with `TICKS_PER_SECOND` = 1193
+(`kernel/inc/hardware/timer.h`), so a tick is roughly 0.84 ms — considerably finer than the
+100 Hz / 10 ms figure textbooks usually quote.
+
+**Implementation**: `__scheduler_rr()` in `kernel/src/process/scheduler_algorithm.c`. It walks
+the runqueue starting from the node *after* the current task (wrapping once), and returns the
+first `TASK_RUNNING` entry — which is exactly what makes it round-robin rather than
+"always pick the head".
 
 ### 2. Priority-Based Scheduler
+
+> **Status: teaching scaffold.** `__scheduler_priority()` has `/*...*/` gaps and falls back to Round-Robin. The doc comment above it in the source spells out the pitfall you are meant to find.
 
 **Type**: Priority-based, preemptive  
 **Best for**: Systems with varied workload priorities
@@ -75,6 +140,8 @@ sched_setparam(pid, &param);
 
 ### 3. Completely Fair Scheduler (CFS)
 
+> **Status: teaching scaffold.** `__scheduler_cfs()` has `/* ... */` gaps and falls back to Round-Robin.
+
 **Type**: Fair-share, time-based  
 **Best for**: Desktop/server systems, Linux-like behavior
 
@@ -111,6 +178,8 @@ cmake .. -DSCHEDULER_TYPE=SCHEDULER_CFS
 
 ### 4. Earliest Deadline First (EDF)
 
+> **Status: teaching scaffold.** `__scheduler_edf()` falls back to Round-Robin until completed.
+
 **Type**: Real-time, dynamic priority  
 **Best for**: Real-time systems with explicit deadlines
 
@@ -144,6 +213,8 @@ sched_setparam(pid, &param);
 
 ### 5. Rate Monotonic (RM)
 
+> **Status: teaching scaffold.** `__scheduler_rm()` falls back to Round-Robin until completed.
+
 **Type**: Real-time, static priority  
 **Best for**: Periodic real-time tasks
 
@@ -176,6 +247,8 @@ sched_setparam(pid, &param);
 ```
 
 ### 6. Adaptive Earliest Deadline First (AEDF)
+
+> **Status: teaching scaffold.** `__scheduler_aedf()` falls back to Round-Robin until completed.
 
 **Type**: Real-time, adaptive  
 **Best for**: Mixed periodic/aperiodic real-time workloads
@@ -278,22 +351,48 @@ void scheduler_run(pt_regs_t *f);
 
 ### Scheduler Location
 
-- Source: `kernel/src/process/scheduler.c`
-- Header: `kernel/inc/process/scheduler.h`
-- Algorithm implementations: `kernel/src/process/scheduler_algorithm.c`
+- Source: `kernel/src/process/scheduler.c` — runqueue management and context switching
+- Header: `kernel/inc/process/scheduler.h` — also defines `MAX_PROCESSES` (**256**)
+- Algorithm implementations: `kernel/src/process/scheduler_algorithm.c` — this is the file you
+  edit when you implement a policy
+
+### The runqueue
+
+```c
+// kernel/inc/process/scheduler.h
+typedef struct runqueue {
+    size_t num_active;      // number of queued processes
+    size_t num_periodic;    // number of queued periodic processes
+    list_head_t queue;      // the queue itself (intrusive list of task_struct)
+    task_struct *curr;      // the currently running process
+} runqueue_t;
+```
+
+There is a **single** flat list, not one queue per priority level. A policy is therefore a
+*selection function over that list* — which is why implementing a new policy means writing one
+function, not restructuring the data. Tasks are linked in through `task_struct::run_list`, and
+`runqueue.curr` is what `__scheduler_rr()` uses as its starting point.
+
+`num_periodic` exists because MentOS supports periodic real-time tasks (see `sched_setparam()`
+and `waitperiod()`); the `skip_periodic` argument threaded through the policy functions lets the
+scheduler make a first pass that ignores them.
 
 ### Context Switch
 
-Scheduler is invoked on:
+The scheduler is invoked from more places than the timer tick. `scheduler_run()` is called from:
 
-1. **Timer interrupt** (PIT ticks)
-2. **Process blocks** (waiting for I/O, sleep, etc.)
-3. **Process exits**
+1. **Timer interrupt** — `kernel/src/hardware/timer.c`
+2. **The `int 0x80` handler** — `kernel/src/system/syscall.c`, at the end of every system call,
+   which is how a task that blocks in a syscall yields immediately
+3. **The generic exception path** — `kernel/src/descriptor_tables/exception.c`
+4. **The page-fault handler** — `kernel/src/mem/page_fault.c`
+5. **Signal delivery** — `kernel/src/system/signal.c`
+
+Saying "scheduling only happens on the timer tick" is therefore too strong.
 
 Context switch process:
 
 ```c
-// Save current process state
 // Save current process state
 scheduler_store_context(f, current_task);
 
@@ -311,7 +410,9 @@ current_task = next_task;
 
 ### Time Quantum
 
-MentOS bases scheduling decisions on timer ticks (see `kernel/inc/hardware/timer.h`).
+MentOS bases scheduling decisions on timer ticks. `TICKS_PER_SECOND` is **1193**
+(`kernel/inc/hardware/timer.h`) — the PIT's base frequency is 1193182 Hz, and this is the divisor
+MentOS picks.
 
 ### Priority Ranges
 
@@ -336,6 +437,10 @@ pr_debug("Scheduler overhead: %lu ticks\n", end - start);
 ```
 
 ### Typical Overheads
+
+These are indicative textbook figures for the algorithms, not measurements of the MentOS
+implementations (five of which are not implemented yet). Use them to reason about asymptotics,
+not to predict MentOS's numbers.
 
 | Scheduler | Overhead (cycles) | O() complexity |
 |-----------|------------------|----------------|
@@ -380,19 +485,37 @@ make qemu
 
 ## Custom Scheduler
 
-To add your own scheduler:
+MentOS keeps every policy in one file, so the cheapest way to add one is to follow the pattern
+the existing scaffolds use rather than creating a new source file:
 
-1. Create `kernel/src/process/sched_custom.c`
-2. Implement scheduler interface functions
-3. Add to `kernel/CMakeLists.txt`
-4. Add your scheduler to `SCHEDULER_TYPES` in `kernel/CMakeLists.txt`.
+1. Add a `__scheduler_custom()` function in `kernel/src/process/scheduler_algorithm.c`,
+   guarded the same way as the others:
 
-5. Build:
+   ```c
+   static inline task_struct *__scheduler_custom(runqueue_t *runqueue, bool_t skip_periodic)
+   {
+   #ifdef SCHEDULER_CUSTOM
+       /* your selection logic; return a TASK_RUNNING entry from runqueue->queue */
+   #else
+       return __scheduler_rr(runqueue, skip_periodic);
+   #endif
+   }
+   ```
+
+2. Add a branch for it in the `#if defined(SCHEDULER_RR) / #elif ...` chain inside
+   `scheduler_pick_next_task()`, in the same file.
+3. Append `SCHEDULER_CUSTOM` to `SCHEDULER_TYPES` in `kernel/CMakeLists.txt`. The existing
+   `list(FIND ...)` validation and `target_compile_definitions()` then handle the rest — you do
+   **not** need to add a new source file to the build.
+4. Build:
 
    ```bash
    cmake .. -DSCHEDULER_TYPE=SCHEDULER_CUSTOM
    make
    ```
+
+Your function only has to answer "which task next?". Context saving/restoring, page-directory
+switching and TSS updates are already handled by `scheduler_run()` and are policy-independent.
 
 ## Hands-On Exercises
 
@@ -577,7 +700,8 @@ int main() {
    make qemu
    ```
 
-2. Run `/bin/sched_observer`, observe timing
+2. Run your own test program and observe timing (there is no `/bin/sched_observer` in the
+   tree — use the program from Exercise 1, or one of the `t_periodic*` tests)
 
 3. Rebuild with Priority scheduler:
 
@@ -593,6 +717,10 @@ int main() {
 
 - RR: More balanced CPU distribution
 - Priority: High-priority processes get more CPU
+
+**Expected result today:** *no difference*. `__scheduler_priority()` is still a scaffold and
+falls back to `__scheduler_rr()`, so both builds behave identically. Making step 4 produce a
+real difference is the exercise.
 
 ### Exercise 5: Understand Preemption
 

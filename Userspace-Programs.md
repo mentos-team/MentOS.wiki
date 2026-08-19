@@ -9,7 +9,7 @@ Userspace programs are applications that run in **user mode** (ring 3), separate
 - Interact with the kernel only through **system calls**
 - Use the **C standard library** for common functionality
 
-MentOS provides 40+ built-in programs (ls, cat, shell, ps, etc.) that demonstrate these concepts.
+MentOS provides **39** built-in programs (ls, cat, shell, ps, etc.) that demonstrate these concepts. The authoritative list is `PROGRAM_LIST` in `userspace/bin/CMakeLists.txt`.
 
 ## How Programs Work
 
@@ -58,7 +58,22 @@ When a program is loaded:
 0x00000000  (Invalid - NULL pointer)
 ```
 
-**Note:** The `.text` section address is randomized per-program (between 0x10000000 and 0xB0000000) so symbols don't clash when debugging multiple programs.
+**Note:** The `.text` section address is chosen per-program at **build** time, by hashing the
+source filename:
+
+```cmake
+# userspace/bin/CMakeLists.txt
+string(MD5 RAND_HASH ${FILE_NAME})
+string(SUBSTRING ${RAND_HASH} 1 3 TEXADDR_INFIX)
+string(RANDOM LENGTH 1 ALPHABET 0123456789AB RANDOM_SEED ${RAND_HASH} TEXADDR_FIRST)
+set(TEXT_ADDR 0x${TEXADDR_FIRST}${TEXADDR_INFIX}0000)
+```
+
+so it lands somewhere between `0x10000000` and `0xB0000000` and two programs are unlikely to
+collide when you load both symbol files into GDB. This is a **build-time debugging convenience,
+not ASLR** — the address is fixed for a given source file, and it is not a security feature or a
+promise about the ABI. There is also no ELF `PT_LOAD` permission enforcement behind it: the
+kernel loader maps every loadable segment user/read-write/present, so `.text` is writable.
 
 ### Interacting with the Kernel
 
@@ -148,18 +163,24 @@ That's it! The CMake configuration automatically:
 cd build
 ## Available Programs (Overview)
 
-MentOS ships with 40+ built-in programs. Instead of a long catalog here, use this page to **learn how programs work** and use the source tree for reference.
+MentOS ships with **39** built-in programs. Instead of a long catalog here, use this page to
+**learn how programs work** and use the source tree for reference. The authoritative list is
+`PROGRAM_LIST` in `userspace/bin/CMakeLists.txt`; at the time of writing it contains:
 
 **Where to browse code:** `userspace/bin/`
 
 **What you’ll find there:**
 
 - **System & Core**: `init`, `login`, `shell`
-- **File Operations**: `cat`, `ls`, `cp`, `rm`, `mkdir`, `rmdir`, `chmod`, `chown`, `touch`, `stat`, `head`, `more`
+- **File Operations**: `cat`, `ls`, `cp`, `rm`, `mkdir`, `rmdir`, `chmod`, `chown`, `touch`,
+  `stat`, `head`, `more`, `df`
 - **Process & System**: `ps`, `kill`, `nice`, `showpid`, `uptime`, `uname`, `date`, `poweroff`
-- **Utilities**: `echo`, `env`, `pwd`, `clear`, `reset`, `id`, `logo`, `cpuid`
+- **Utilities**: `echo`, `env`, `pwd`, `clear`, `reset`, `id`, `logo`, `cpuid`, `false`, `sleep`
 - **IPC Tools**: `ipcs`, `ipcrm`
 - **Development**: `runtests`, `edit`, `man`
+
+Note the shell is `/bin/shell`, **not** `/bin/sh`: that is the path recorded in
+`filesystem/etc/passwd` and the one `/bin/login` execs.
 
 If you want to study a specific program, open its source in `userspace/bin/` and follow how it uses libc and syscalls. That’s where the real learning happens.
 
@@ -450,9 +471,12 @@ target_link_libraries(prog_echo libc)
 
 Programs in the filesystem image:
 
+The root filesystem template lives in `filesystem/` in the source tree; the build copies the
+compiled programs into `filesystem/bin/` and then packs the whole directory into `rootfs.img`.
+
 ```bash
-files/
-├── bin/              # Executable programs
+filesystem/
+├── bin/              # Executable programs (populated by the build)
 │   ├── cat
 │   ├── chmod
 │   ├── cp
@@ -464,17 +488,25 @@ files/
 │   ├── pwd
 │   ├── rm
 │   ├── shell
-│   └── (40+ more)
+│   ├── tests/        # The userspace test executables
+│   └── (39 programs in total)
 ├── etc/              # System configuration
-│   ├── passwd        # User database
+│   ├── passwd        # User database (login shell is /bin/shell)
 │   ├── shadow        # Password database
 │   ├── group         # Group database
-│   ├── inittab       # Init configuration
-│   └── ...
+│   ├── hostname
+│   ├── issue         # Pre-login banner
+│   └── motd          # Message of the day
 ├── home/             # User home directories
-├── proc/             # Process filesystem (virtual)
-└── usr/              # User programs (optional)
+├── root/             # Root user's home directory
+└── usr/
 ```
+
+`/dev` and `/proc` do not appear here: they are created at runtime, by `fhs_initialize()` and
+the procfs mount respectively.
+
+**Anything you put in `filesystem/` ends up inside the OS disk image** — so do not park
+development notes there.
 
 ## Key Patterns
 

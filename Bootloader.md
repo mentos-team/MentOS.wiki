@@ -1,8 +1,21 @@
-The first code executed when MentOS starts.
+The first *MentOS* code executed when the system starts.
+
+## What this page is (and is not) about
+
+It is worth being precise about the word "bootloader", because two different things are
+usually called that:
+
+| | Who | What it does |
+|---|---|---|
+| **External boot loader** | GRUB, QEMU's `-kernel`, or any Multiboot-compliant loader | Runs from the firmware, starts in 16-bit real mode, switches the CPU to 32-bit protected mode, loads the MentOS image, and jumps to it |
+| **MentOS bootstrap** (`boot/`) | This page | Runs **already in 32-bit protected mode**, sets up bootstrap paging, relocates the kernel, and hands over to `kmain()` |
+
+MentOS does not ship a real-mode boot sector. `boot/src/boot.S` opens with `bits 32`
+and never executes a single real-mode instruction.
 
 ## Overview
 
-The bootloader is responsible for:
+The MentOS bootstrap is responsible for:
 
 1. **Minimal CPU setup** - Establish a stack and enter C code
 2. **Multiboot Handling** - Use the Multiboot header/info provided by GRUB/QEMU
@@ -24,15 +37,20 @@ boot/
 
 ## Boot Sequence
 
-### 1. BIOS/GRUB Loads Bootloader
+### 1. A Multiboot Loader Loads `bootloader.bin`
 
-- BIOS or GRUB loads `bootloader.bin` into memory
-- Execution begins at `boot_entry` (defined in `boot.S`)
+- The firmware starts GRUB (or QEMU loads the image directly); GRUB does the real-mode →
+  protected-mode transition
+- GRUB loads `bootloader.bin` at the address given by `boot/linker/boot.lds` (`0x00100000`)
+- Execution begins at `boot_entry` (defined in `boot.S`) with the CPU in 32-bit protected mode,
+  `EAX = 0x2BADB002` and `EBX` pointing at the Multiboot information structure
 
 ### 2. Assembly Entry (`boot.S`)
 
 ```asm
 ; boot/src/boot.S
+bits 32             ; <- everything below is 32-bit code; no real mode anywhere
+
 section .text
 global boot_entry
 boot_entry:
@@ -59,8 +77,9 @@ boot_entry:
 
 **Actions**:
 
-- Disables interrupts
-- Sets up stack pointer
+- Disables interrupts (`cli`)
+- Sets `esp` to `stack_top`. The stack is reserved in `.bss` by
+  `KERNEL_STACK_SIZE equ 0x400000`, i.e. **4 MiB**
 - Pushes boot parameters (magic, header, initial stack)
 - Calls `boot_main()`
 
@@ -68,12 +87,27 @@ boot_entry:
 
 In `boot/src/boot.c`, `boot_main()` performs the boot-time setup needed to transfer control to the kernel:
 
+- Parses the header of the **embedded kernel ELF** (`kernel.bin` is linked into
+  `bootloader.bin` as a binary blob) and walks its `PT_LOAD` program headers to find the
+  kernel's lowest and highest virtual address (`__get_kernel_low_high()`)
 - Builds a `boot_info_t` structure (kernel bounds, modules end, memory layout)
-- Sets up temporary paging mappings (identity-maps low memory and maps the kernel at its virtual base)
+- Sets up bootstrap paging mappings (identity-maps low memory and maps the kernel at its virtual base)
+- Loads CR3 and sets `CR0.PG` — **paging is on before the kernel gets control**
 - Relocates the embedded kernel ELF to its virtual addresses
 - Calls `boot_kernel(stack, entry, &boot_info)` to jump to the kernel
 
 **Note:** GDT/IDT setup happens later inside the kernel (see `kernel/src/descriptor_tables/`).
+The GDT in effect while the bootstrap runs is the one GRUB left behind.
+
+**A MentOS-specific bound to be aware of:** `boot_main()` sets
+
+```c
+boot_info.lowmem_phy_end = 896 * 1024 * 1024; // 896 MB of low memory max
+```
+
+The 896 MiB figure is a MentOS implementation limit (it matches the 896 MiB
+`KERNEL_LOWMEM` region declared in `boot/linker/kernel.lds`), *not* an architectural
+property of x86. Physical memory above it is tracked as "high memory".
 
 ### 4. Transfer to Kernel
 
@@ -88,21 +122,27 @@ MentOS uses the Multiboot specification to be compatible with GRUB and other boo
 
 ### Multiboot Header
 
-```c
-// boot/src/boot.S
-.section .multiboot_header
-.align 4
+`boot.S` is assembled with NASM, so the header is written in NASM syntax:
+
+```asm
+; boot/src/boot.S
+section .multiboot_header
+align 4
 multiboot_header:
-    .long MULTIBOOT_HEADER_MAGIC
-    .long MULTIBOOT_HEADER_FLAGS
-    .long MULTIBOOT_CHECKSUM
+    dd MULTIBOOT_HEADER_MAGIC
+    dd MULTIBOOT_HEADER_FLAGS
+    dd MULTIBOOT_CHECKSUM
 ```
 
-**Constants**:
+**Constants** (verbatim from `boot/src/boot.S`):
 
-- `MULTIBOOT_HEADER_MAGIC`: 0x1BADB002
-- `MULTIBOOT_HEADER_FLAGS`: Requested features (page align + memory info)
-- `MULTIBOOT_CHECKSUM`: -(MAGIC + FLAGS)
+- `MULTIBOOT_HEADER_MAGIC` = `0x1BADB002` — what the *image* contains, so the loader can find it
+- `MULTIBOOT_HEADER_FLAGS` = `MULTIBOOT_PAGE_ALIGN | MULTIBOOT_MEMORY_INFO` = `0x00000003`
+  (4 KiB module alignment + memory information). `MULTIBOOT_VIDEO_MODE` (`0x4`) is defined in the
+  file but deliberately **not** requested.
+- `MULTIBOOT_CHECKSUM` = `-(MAGIC + FLAGS)`, so the three fields sum to zero mod 2³²
+- `MULTIBOOT_BOOTLOADER_MAGIC` = `0x2BADB002` — what the *loader* leaves in `EAX`. Do not
+  confuse the two: `kmain()` checks this second value and refuses to boot if it differs.
 
 ### Multiboot Information
 
@@ -131,12 +171,21 @@ typedef struct multiboot_info {
 
 ## Boot-Time Paging
 
-The bootloader builds temporary page tables that:
+`__setup_boot_paging()` in `boot/src/boot.c` builds a page directory with **two** mappings of the
+same low physical memory:
 
-- Identity-map low memory (so the bootloader can keep running)
-- Map the kernel's virtual address range to its physical location
+- an **identity mapping** (virtual == physical), so the bootstrap code — which is linked at
+  `0x00100000` — keeps executing correctly the instant `CR0.PG` is set;
+- a **high mapping** at the kernel's virtual base (`0xC0000000`), so the kernel's link-time
+  addresses become valid.
 
-This setup happens in `boot/src/boot.c` via `__setup_boot_paging()` and is enabled before jumping to the kernel.
+Paging is then enabled (`boot_paging_switch_pgd()` loads CR3, `boot_paging_enable()` clears
+`CR4.PSE` and sets `CR0.PG`) **before** the kernel is entered.
+
+**Do not confuse this with the kernel's paging subsystem.** These bootstrap tables are a
+throwaway, statically allocated scaffold. Much later, `kmain()` calls `paging_init()`, which
+builds the kernel's real, allocator-backed page directory and takes over. Both are "paging",
+but they are different code owning different data structures — see [[Kernel]].
 
 ## Build Process
 
@@ -205,11 +254,14 @@ Main bootloader entry point from assembly.
 
 ### `__setup_boot_paging()`
 
-Creates the temporary page tables used during early boot.
+Creates the bootstrap page tables used during early boot (identity mapping + kernel high mapping).
 
 ### `__relocate_kernel_image()`
 
-Copies the ELF segments of the embedded kernel image to their virtual addresses.
+For each `PT_LOAD` program header, copies `min(filesz, memsz)` bytes from the embedded image to
+the segment's virtual address, then writes zeroes over the remaining `memsz - filesz` bytes.
+That second step is what makes the kernel's `.bss` start out zeroed — `.bss` occupies space in
+memory (`memsz`) but stores nothing in the file (`filesz`).
 
 ### `boot_kernel()`
 

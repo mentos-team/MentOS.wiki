@@ -2,7 +2,22 @@
 
 ## What is Unit Testing?
 
-MentOS includes a kernel unit testing framework that allows developers to verify kernel functionality **during boot** without disrupting the OS or corrupting critical kernel state.
+MentOS has **two separate test suites**, and it is important not to confuse them:
+
+| | Kernel tests | Userspace tests |
+|---|---|---|
+| Where | `kernel/src/tests/unit/` | `userspace/tests/` |
+| What they are | C functions compiled into the kernel | ordinary MentOS programs |
+| When they run | during `kmain()`, before userspace starts | after boot, driven by `/bin/runtests` |
+| Enabled by | `-DENABLE_KERNEL_TESTS=ON` | always built; run in test mode |
+| How many | **15** subsystem suites | **46** test programs |
+| Failure mode | `kernel_panic()` | non-zero exit reported by the harness |
+
+**This page is about the kernel suite.** For the userspace suite, see the section
+*The userspace test suite* near the end.
+
+The kernel unit testing framework lets developers verify kernel functionality **during boot**
+without disrupting the OS or corrupting critical kernel state.
 
 **The Golden Rule**: _"Leave the kitchen as you found it."_ Tests must **never** modify kernel structures. If they do, the OS becomes unstable or fails to boot.
 
@@ -31,6 +46,12 @@ Tests live in `kernel/src/tests/unit/`. Create a new file like `test_myfeature.c
 /// @brief Tests for my kernel feature
 /// @copyright (c) 2024 See LICENSE.md
 
+// Set up per-file logging BEFORE any other include.
+#include "sys/kernel_levels.h"
+#define __DEBUG_HEADER__ "[TUNIT ]"
+#define __DEBUG_LEVEL__  LOGLEVEL_NOTICE
+#include "io/debug.h"
+
 #include "tests/test.h"
 #include "tests/test_utils.h"
 #include "my_feature.h"
@@ -38,13 +59,22 @@ Tests live in `kernel/src/tests/unit/`. Create a new file like `test_myfeature.c
 TEST(my_feature_initialization)
 {
     TEST_SECTION_START("Verify my feature initialized correctly");
-    
+
     // Your test code here
     ASSERT(some_condition);
-    
+
     TEST_SECTION_END();
 }
+
+/// @brief Aggregator: the single entry point the runner calls.
+void test_myfeature(void)
+{
+    test_my_feature_initialization();
+    // ...call every TEST() in this file...
+}
 ```
+
+`TEST(name)` simply expands to `void test_##name(void)` — it does **not** register anything.
 
 ### Step 2: Follow the Test Template
 
@@ -68,7 +98,27 @@ TEST(descriptive_test_name)
 }
 ```
 
-### Step 3: Build and Run
+### Step 3: Register the Suite in the Runner
+
+**Kernel tests are not auto-discovered.** `kernel/src/tests/runner.c` holds an explicit registry,
+and you must add two lines to it:
+
+```c
+// 1. Declare your aggregator alongside the others
+extern void test_myfeature(void);
+
+// 2. Add one entry to the registry
+static const test_entry_t test_functions[] = {
+    {test_gdt,        "GDT Subsystem"},
+    // ...
+    {test_myfeature,  "My Feature Subsystem"},
+};
+```
+
+`kernel_run_tests()` then walks that array in order. The comment block above the `extern`
+declarations in `runner.c` documents the same five steps.
+
+### Step 4: Build and Run
 
 ```bash
 cd build
@@ -77,9 +127,10 @@ make
 make qemu             # Kernel will run tests during boot
 ```
 
-Tests are auto-discovered and executed during kernel initialization. Output appears in the kernel log with `[TUNIT]` prefix.
+Registered suites are executed near the end of kernel initialization. Output appears in the
+kernel log with the `[TUNIT ]` prefix.
 
-To enable/disable tests at build time:
+To enable/disable tests at build time (they are **OFF** by default — see `kernel/CMakeLists.txt`):
 
 ```bash
 cmake .. -DENABLE_KERNEL_TESTS=ON   # Enable tests
@@ -99,8 +150,8 @@ TEST(structure_is_initialized)
     
     // Check that critical entries are set up
     for (int i = 0; i < 32; i++) {
-        ASSERT_MSG((idt_table[i].options & 0x80) != 0, 
-                  "Exception %d not initialized", i);
+        ASSERT_MSG((idt_table[i].options & 0x80) != 0,
+                   "Exception entry not initialized");
     }
     
     TEST_SECTION_END();
@@ -116,7 +167,7 @@ TEST(verify_field_structure)
     
     // Copy and inspect
     gdt_descriptor_t entry;
-    ASSERT(test_gdt_safe_copy(1, &entry) == 0);
+    ASSERT(gdt_safe_copy(1, &entry) == 0);
     
     // Verify sizes
     ASSERT(sizeof(gdt_descriptor_t) == 8);
@@ -137,7 +188,7 @@ TEST(verify_relationships)
     TEST_SECTION_START("Descriptor segment relationships");
     
     idt_descriptor_t isr;
-    ASSERT(test_idt_safe_copy(0, &isr) == 0);
+    ASSERT(idt_safe_copy(0, &isr) == 0);
     
     // Verify expected relationships
     ASSERT_MSG(isr.seg_selector == 0x8 || isr.seg_selector == 0x10,
@@ -180,14 +231,14 @@ TEST(verify_constants)
 2. **Use `ASSERT_MSG()` with descriptive messages** for clarity
 
    ```c
-   ASSERT_MSG(value != 0, "Expected non-zero, got %d", value);
+   ASSERT_MSG(value != 0, "Expected a non-zero value");
    ```
 
 3. **Copy first, then test** - never modify real structures
 
    ```c
    gdt_descriptor_t copy;
-   test_gdt_safe_copy(1, &copy);
+   gdt_safe_copy(1, &copy);
    // Test the copy, not the real GDT
    ```
 
@@ -219,7 +270,7 @@ TEST(verify_constants)
    
    // ✓ GOOD
    gdt_descriptor_t copy;
-   test_gdt_safe_copy(1, &copy);  // Safe read
+   gdt_safe_copy(1, &copy);  // Safe read
    ```
 
 2. **Never trigger exceptions/interrupts during tests**
@@ -253,7 +304,7 @@ TEST(verify_constants)
    
    // ✓ GOOD
    idt_descriptor_t copy;
-   test_idt_safe_copy(10, &copy);  // Safe read
+   idt_safe_copy(10, &copy);  // Safe read
    ```
 
 5. **Don't write tests that crash kernel**
@@ -264,7 +315,7 @@ TEST(verify_constants)
    
    // ✓ GOOD
    gdt_descriptor_t copy;
-   test_gdt_safe_copy(0, &copy);  // Safe inspection
+   gdt_safe_copy(0, &copy);  // Safe inspection
    ```
 
 ---
@@ -274,36 +325,52 @@ TEST(verify_constants)
 ### Macros
 
 ```c
-// Mark test section for documentation
+// Mark test section for documentation      (kernel/inc/tests/test_utils.h)
 TEST_SECTION_START("Section description");
 TEST_SECTION_END();
 
-// Assert with descriptive message (recommended)
-ASSERT_MSG(condition, "Error message %d", value);
+// Assert with descriptive message (recommended)   (test_utils.h)
+ASSERT_MSG(condition, "A plain string explaining what went wrong");
 
-// Basic assert without message (legacy)
+// Basic assert without message                     (test.h)
 ASSERT(condition);
 ```
 
+> **`ASSERT_MSG` is not printf-style.** Its second argument is a **plain string**, passed
+> straight to `pr_emerg("... %s\n", ..., msg)`. Writing
+> `ASSERT_MSG(v != 0, "Expected non-zero, got %d", v)` will not compile — the macro takes
+> exactly two arguments. If you need a value in the message, log it separately first:
+>
+> ```c
+> pr_notice("value = %d\n", v);
+> ASSERT_MSG(v != 0, "Expected a non-zero value");
+> ```
+
+Both assertion macros call `kernel_panic("Test failure")` when the condition is false, so a
+failing kernel test halts the boot rather than being reported and skipped.
+
 ### Safe Access Functions
 
+The generic helpers in `kernel/inc/tests/test_utils.h`:
+
 ```c
-// Copy GDT entry safely (read-only)
-int test_gdt_safe_copy(size_t idx, gdt_descriptor_t *dest)
-// Returns: 0 on success, -1 if index invalid
+// Compare two memory regions
+static inline int test_memcmp(const void *p1, const void *p2, size_t size, const char *description)
+// Returns: 1 if equal, 0 if different
 
-// Copy IDT entry safely (read-only)
-int test_idt_safe_copy(size_t idx, idt_descriptor_t *dest)
-// Returns: 0 on success, -1 if index invalid
-
-// Check if memory region is zeroed
-int test_is_zeroed(const void *ptr, size_t size, const char *description)
+// Check if a memory region is zeroed
+static inline int test_is_zeroed(const void *ptr, size_t size, const char *description)
 // Returns: 1 if all zeros, 0 if not
 
 // Bounds checking helper
-int test_bounds_check(uint32_t value, uint32_t min, uint32_t max, const char *field)
+static inline int test_bounds_check(uint32_t value, uint32_t min, uint32_t max, const char *description)
 // Returns: 1 if in range, 0 if out of range
 ```
+
+**Safe-copy helpers are per-suite, not shared.** There is no global `test_gdt_safe_copy()` in
+the framework; `test_gdt.c` defines its own `static inline gdt_safe_copy()`, and `test_idt.c`
+defines `idt_safe_copy()`. Follow the same pattern in your own suite: declare the structure you
+want to inspect `extern`, and write a small bounds-checked copy helper next to your tests.
 
 ---
 
@@ -329,10 +396,12 @@ A test may be in an infinite loop or waiting forever. Check:
 
 Check that:
 
-- `ENABLE_UNIT_TESTS` is `ON` in CMake
+- `ENABLE_KERNEL_TESTS` is `ON` in CMake (it is `OFF` by default)
 - Test file is in `kernel/src/tests/unit/`
 - Test function matches pattern `TEST(name)`
-- CMakeLists.txt includes the source file
+- **Your aggregator `test_<suite>()` is declared `extern` and listed in `test_functions[]`
+  in `kernel/src/tests/runner.c`** — this is the step that is easiest to forget, and it fails
+  silently: the suite is compiled but never called
 
 ---
 
@@ -355,18 +424,17 @@ TEST(gdt_comprehensive_verification)
     
     // Part 1: Verify structure is the right size
     ASSERT_MSG(sizeof(gdt_descriptor_t) == 8,
-              "GDT descriptor must be 8 bytes, got %zu",
-              sizeof(gdt_descriptor_t));
+               "GDT descriptor must be 8 bytes");
     
     // Part 2: Verify null descriptor is present
     gdt_descriptor_t null_desc;
-    ASSERT(test_gdt_safe_copy(0, &null_desc) == 0);
+    ASSERT(gdt_safe_copy(0, &null_desc) == 0);
     ASSERT_MSG(null_desc.access == 0x00,
               "Null descriptor must be all zeros");
     
     // Part 3: Verify kernel code segment
     gdt_descriptor_t code_desc;
-    ASSERT(test_gdt_safe_copy(1, &code_desc) == 0);
+    ASSERT(gdt_safe_copy(1, &code_desc) == 0);
     
     // Check present bit (bit 7)
     ASSERT_MSG((code_desc.access & 0x80) != 0,
@@ -374,21 +442,18 @@ TEST(gdt_comprehensive_verification)
     
     // Check privilege level (bits 5-6)
     uint8_t dpl = (code_desc.access & 0x60) >> 5;
-    ASSERT_MSG(dpl == 0,
-              "Kernel code DPL should be 0, got %d", dpl);
+    ASSERT_MSG(dpl == 0, "Kernel code DPL should be 0");
     
     // Verify base address (should be 0 for kernel)
     uint32_t base = (code_desc.base_high << 24) |
                     (code_desc.base_middle << 16) |
                     (code_desc.base_low);
-    ASSERT_MSG(base == 0,
-              "Kernel code segment base should be 0, got 0x%x", base);
+    ASSERT_MSG(base == 0, "Kernel code segment base should be 0");
     
     // Verify limit is valid
     uint32_t limit = ((code_desc.granularity & 0x0F) << 16) |
                      (code_desc.limit_low);
-    ASSERT_MSG(limit > 0 && limit <= 0xFFFFF,
-              "Limit should be valid, got 0x%x", limit);
+    ASSERT_MSG(limit > 0 && limit <= 0xFFFFF, "Limit should be valid");
     
     TEST_SECTION_END();
 }
@@ -399,14 +464,14 @@ TEST(gdt_bounds_verification)
     TEST_SECTION_START("GDT bounds and API");
     
     // Verify out-of-bounds access is rejected
-    ASSERT_MSG(test_gdt_safe_copy(GDT_SIZE, NULL) == -1,
+    ASSERT_MSG(gdt_safe_copy(GDT_SIZE, NULL) == -1,
               "Should reject index >= GDT_SIZE");
     
-    ASSERT_MSG(test_gdt_safe_copy(99999, NULL) == -1,
+    ASSERT_MSG(gdt_safe_copy(99999, NULL) == -1,
               "Should reject large invalid index");
     
     // Verify NULL destination is handled
-    ASSERT_MSG(test_gdt_safe_copy(1, NULL) == -1,
+    ASSERT_MSG(gdt_safe_copy(1, NULL) == -1,
               "Should reject NULL destination buffer");
     
     TEST_SECTION_END();
@@ -420,13 +485,17 @@ TEST(gdt_bounds_verification)
 Tests execute automatically during kernel boot in `kmain()`:
 
 ```text
-1. Kernel initialization complete
-2. test_runner_init() called
-3. All TEST(name) functions executed sequentially
-4. Results printed to kernel log with [TUNIT] prefix
-5. If all pass: OS continues normally
-6. If any fail: Kernel panics with error details
+1. Kernel initialization complete (FPU and signals are the last subsystems)
+2. kmain() calls kernel_run_tests(), guarded by #ifdef ENABLE_KERNEL_TESTS
+3. Each registered aggregator in test_functions[] is called in order
+4. Results printed to kernel log with the [TUNIT ] prefix
+5. If all pass: kmain() continues and jumps into the init process
+6. If any assertion fails: kernel_panic("Test failure") — the boot stops there
 ```
+
+Note the placement: tests run **after** every subsystem is up but **before** the first userspace
+process starts, so they can inspect a fully initialized kernel without any user process
+existing yet.
 
 ---
 
@@ -435,18 +504,83 @@ Tests execute automatically during kernel boot in `kmain()`:
 ```bash
 kernel/
 ├── inc/tests/
-│   ├── test.h              # Core test framework
-│   └── test_utils.h        # Safe utility functions
+│   ├── test.h              # TEST() and ASSERT()
+│   └── test_utils.h        # TEST_SECTION_*, ASSERT_MSG, comparison helpers
 ├── src/tests/
-│   ├── runner.c            # Test runner (auto-loads tests)
-│   └── unit/
-│       ├── test_gdt.c      # GDT tests
-│       ├── test_idt.c      # IDT tests
-│       ├── test_memory.c   # Memory subsystem tests
-│       └── test_*.c        # Other tests
+│   ├── runner.c            # Explicit test registry + kernel_run_tests()
+│   └── unit/               # 15 suites:
+│       ├── test_gdt.c              test_idt.c            test_isr.c
+│       ├── test_paging.c           test_scheduler.c      test_vmem.c
+│       ├── test_zone_allocator.c   test_slab.c           test_buddy.c
+│       ├── test_mm.c               test_page.c           test_dma.c
+│       └── test_memory_adversarial.c  test_fpu.c         test_vfs.c
 ```
 
 ---
+
+## The Userspace Test Suite
+
+The second suite lives in `userspace/tests/` and is completely separate from the kernel one.
+Each test is an ordinary MentOS program, built exactly like anything in `userspace/bin/` and
+installed into `filesystem/bin/tests/`.
+
+**Counts, and where they come from:**
+
+- `TEST_LIST` in `userspace/tests/CMakeLists.txt` currently builds **46** test executables.
+- `all_tests[]` in `userspace/bin/runtests.c` currently *runs* **45** of them — `t_big_write` is
+  commented out of the run list while still being built.
+
+Both lists are the authoritative source; prefer citing them over any number written here.
+
+### How the tests are launched
+
+There is no test runner inside the kernel for these. Instead:
+
+1. The `cdrom_test.iso` CMake target builds an ISO using `iso/boot/grub/grub.cfg.runtests`,
+   whose GRUB entry is `multiboot /boot/bootloader.bin runtests`.
+2. `kmain()` sees that command line and creates `/bin/runtests` instead of `/bin/init`.
+3. `/bin/runtests` forks and execs each test in `all_tests[]`, collects the exit statuses, and
+   writes its report to a **second serial port** (COM2, `0x2F8`).
+4. When finished it writes to QEMU's `isa-debug-exit` device (port `0x501`) so that QEMU exits
+   with a status the harness can read.
+
+### Running them
+
+```bash
+cd build
+cmake .. -DEMULATOR_OUTPUT_TYPE=OUTPUT_LOG
+make qemu-test
+```
+
+`qemu-test` invokes `scripts/run-qemu-test`, which runs QEMU under a timeout and produces two
+logs in the build directory:
+
+| File | Contents |
+|---|---|
+| `build/serial.log` | kernel messages (COM1) — this is where `pr_*` output lands |
+| `build/test.log` | the test report from `/bin/runtests` (COM2) |
+
+When a test fails, read `test.log` first to see *which* test, then `serial.log` for the kernel
+side of the story.
+
+### Adding a userspace test
+
+1. Write `userspace/tests/t_myfeature.c` as a normal program returning 0 on success.
+2. Add `t_myfeature.c` to `TEST_LIST` in `userspace/tests/CMakeLists.txt`.
+3. Add `"t_myfeature"` to `all_tests[]` in `userspace/bin/runtests.c` — building it is not
+   enough for it to run.
+
+### In CI
+
+The GitHub Actions workflows are the practical reference for what MentOS is expected to build
+and pass on:
+
+- `.github/workflows/ubuntu.yml` — builds with GCC 14 and Clang 19, then runs the `qemu-test`
+  target and archives `test.log` and `serial.log` as artifacts.
+- `.github/workflows/compiler-compatibility.yml` — a build-only matrix across
+  **GCC 12, 13, 14 and Clang 17, 18, 19**.
+- `.github/workflows/macos.yml` and `macos-compatibility.yml` — build with the Homebrew
+  `i686-elf-gcc` cross toolchain via `tools/toolchain-i686-elf.cmake`.
 
 ## See Also
 

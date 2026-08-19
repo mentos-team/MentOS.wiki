@@ -21,7 +21,8 @@ This will compile:
 
 ## Cross-compilation Build
 
-For non-x86 host systems (Apple Silicon, Ubuntu ARM, etc.), use the provided toolchain file:
+For non-x86 host systems (Apple Silicon, Ubuntu ARM, etc.), or any time you want to be certain
+the host's own libc is not involved, use the provided toolchain file:
 
 ```bash
 cd MentOS
@@ -31,7 +32,37 @@ cmake .. -DCMAKE_TOOLCHAIN_FILE=../tools/toolchain-i686-elf.cmake
 make
 ```
 
-The toolchain file automatically configures CMake to use the i686-elf cross-compiler with correct flags for bare-metal compilation.
+### Why a cross-compiler at all?
+
+Your system compiler is a *hosted* compiler: it assumes a standard C library, a dynamic loader,
+program startup files, and an operating system underneath. MentOS **is** the operating system —
+there is nothing underneath. If the host toolchain quietly links in `/usr/lib/crt1.o` or the
+host's `libc`, the result will not boot, and the failure shows up as a triple fault rather than
+a helpful error.
+
+A **freestanding** toolchain targeting `i686-elf` has no host OS baked in, which is exactly what
+you want. `tools/toolchain-i686-elf.cmake` sets:
+
+```cmake
+set(CMAKE_SYSTEM_NAME Generic)          # "no operating system"
+set(CMAKE_SYSTEM_PROCESSOR i386)
+set(TRIPLE i686-elf)
+set(CMAKE_C_COMPILER   ${TRIPLE}-gcc)
+set(CMAKE_ASM_COMPILER ${TRIPLE}-gcc)
+
+set(USERSPACE_CFLAGS
+    "-m32 -march=i386 -ffreestanding -fno-pic -fno-pie -no-pie -fno-stack-protector")
+set(USERSPACE_LDFLAGS
+    "-static -nostdlib -nostartfiles -Wl,--build-id=none -m32")
+```
+
+The important flags: `-ffreestanding` (do not assume a hosted environment or the usual builtins),
+`-nostdlib -nostartfiles` (do not link the host libc or its CRT objects), `-static` (there is no
+dynamic loader in MentOS), and `-fno-pic -fno-pie` (MentOS links everything at fixed addresses).
+
+On an x86-64 Linux host the system GCC/Clang can produce 32-bit freestanding code with the same
+flags, which is why the plain `cmake ..` build works there too. This is also the path the CI
+uses — see [[Unit Testing]] for the compiler matrix.
 
 ## Build Targets
 
@@ -59,7 +90,8 @@ make tests             # All test programs
 make filesystem
 ```
 
-Creates `build/rootfs.img` (32MB EXT2 filesystem image) with:
+Creates `build/rootfs.img` — a 32 MiB EXT2 image with 4 KiB blocks, produced by
+`mke2fs -L 'rootfs' -N 0 -d filesystem -b 4096 -m 5 -r 1 -t ext2 -v -F rootfs.img 32M` — with:
 
 - Compiled programs in `/bin`
 - Test programs in `/bin/tests`
@@ -137,7 +169,7 @@ See [[Scheduling]] for details on each algorithm.
 ### Keyboard Layout
 
 ```bash
-cmake .. -DKEYMAP_TYPE=KEYMAP_US    # US keyboard
+cmake .. -DKEYMAP_TYPE=KEYMAP_US    # US keyboard (default)
 cmake .. -DKEYMAP_TYPE=KEYMAP_IT    # Italian keyboard
 cmake .. -DKEYMAP_TYPE=KEYMAP_DE    # German keyboard
 ```
@@ -145,21 +177,35 @@ cmake .. -DKEYMAP_TYPE=KEYMAP_DE    # German keyboard
 ### Emulator Output
 
 ```bash
-cmake .. -DEMULATOR_OUTPUT_TYPE=OUTPUT_STDIO   # Serial output to terminal
+cmake .. -DEMULATOR_OUTPUT_TYPE=OUTPUT_STDIO   # Serial output to terminal (default)
 cmake .. -DEMULATOR_OUTPUT_TYPE=OUTPUT_LOG     # Serial output to build/serial.log
 ```
+
+`OUTPUT_LOG` is what the CI uses, and what `make qemu-test` expects.
 
 ### Kernel Tests
 
 ```bash
-cmake .. -DENABLE_KERNEL_TESTS=ON        # Enable kernel tests
+cmake .. -DENABLE_KERNEL_TESTS=ON        # Enable kernel tests (default: OFF)
 ```
+
+See [[Unit Testing]] for what these run and how they differ from the userspace test suite.
 
 ### Memory Tracing
 
+All default to `OFF` (see `kernel/CMakeLists.txt`):
+
 ```bash
-cmake .. -DENABLE_KMEM_TRACE=ON     # Trace kernel memory allocations
+cmake .. -DENABLE_KMEM_TRACE=ON     # Trace kmalloc allocations
 cmake .. -DENABLE_PAGE_TRACE=ON     # Trace page allocations
+cmake .. -DENABLE_EXT2_TRACE=ON     # Trace EXT2 allocations
+cmake .. -DENABLE_FILE_TRACE=ON     # Trace vfs_file allocations
+```
+
+### Scheduler Feedback
+
+```bash
+cmake .. -DENABLE_SCHEDULER_FEEDBACK=ON   # On-terminal scheduling feedback (default: OFF)
 ```
 
 ### Documentation
@@ -167,6 +213,9 @@ cmake .. -DENABLE_PAGE_TRACE=ON     # Trace page allocations
 ```bash
 make mentos_documentation            # Generate docs (requires Doxygen)
 ```
+
+The target is named after the CMake project (`project(mentos ...)`), and it is only created when
+CMake's `find_package(Doxygen)` succeeds.
 
 ## Build Output
 

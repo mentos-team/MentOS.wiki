@@ -26,9 +26,37 @@ How do they coordinate? How does A tell B "here's a new request"? How does B tel
 2. **Share memory** for fast data exchange
 3. **Synchronize** their actions (locks, barriers)
 
-## The Three IPC Mechanisms
+## The IPC Mechanisms in MentOS
 
-MentOS provides three classical System V IPC mechanisms:
+MentOS provides the three classical **System V** IPC mechanisms, plus two more that are usually
+discussed alongside them. They are genuinely initialized at boot: `kmain()` calls `sem_init()`,
+`msq_init()` and `shm_init()`, and exposes their state through `/proc/ipc/{sem,msg,shm}`.
+
+| Mechanism | Kind | Where it lives | Covered on |
+|---|---|---|---|
+| **Semaphores** (System V) | Synchronization | `kernel/src/ipc/sem.c` | this page |
+| **Message queues** (System V) | Discrete messages | `kernel/src/ipc/msg.c` | this page |
+| **Shared memory** (System V) | Shared address space | `kernel/src/ipc/shm.c` | this page |
+| **Pipes** (anonymous) | Byte stream | `kernel/src/fs/pipe.c` | [[File Systems]] |
+| **Signals** | Asynchronous notification | `kernel/src/system/signal.c` | [[Process Management]] |
+
+Two clarifications that save a lot of confusion later:
+
+- **Pipes are IPC too**, even though their code lives in the filesystem layer. `pipe()` returns
+  two file descriptors and you talk to them with ordinary `read()`/`write()`; that is exactly
+  why the implementation belongs in `kernel/src/fs/`. See the pipe section of
+  [[File Systems]] for the file-level view.
+- **Signals are not a lightweight message queue.** A signal carries a *number*, not a payload;
+  it can be blocked, and identical pending signals of the same number are not queued up the way
+  messages are. Use signals to notify ("your child exited", "stop"), not to transfer data.
+
+**On POSIX.** These are the *System V* interfaces (`semget`/`semop`, `msgget`/`msgsnd`,
+`shmget`/`shmat`), which POSIX standardises in the XSI option. MentOS does **not** implement the
+newer POSIX IPC APIs (`sem_open`, `mq_open`, `shm_open`), and its System V implementations are
+teaching-grade rather than certified-conformant. Read this page as "System V-style IPC in
+MentOS", not as a POSIX reference.
+
+### At a glance
 
 ```text
 ┌──────────────────┬─────────────────────┬──────────────────────┐
@@ -63,6 +91,23 @@ If a process tries to decrease below 0, it **blocks** (sleeps) until another pro
 - Car enters → decrease (P operation)
 - Car leaves → increase (V operation)
 - If sem_value = 0, cars wait
+
+**Counting vs binary vs mutex — three different things.**
+
+| | Initial value | Meaning | Who may signal |
+|---|---|---|---|
+| **Counting semaphore** | N | N units of a resource are free | anyone |
+| **Binary semaphore** | 1 | the resource is free / taken | anyone |
+| **Mutex** | 1 | *ownership* of a critical section | only the owner may unlock |
+
+A binary semaphore *looks* like a mutex and is often used as one — the Mutual Exclusion example
+below does exactly that — but the two are not the same concept. A mutex has an **owner**: only
+the process that locked it may unlock it, which makes ownership-based features (priority
+inheritance, recursive locking, detecting an unlock by the wrong process) possible. A System V
+semaphore has no owner, so any process may `V` a semaphore it never `P`'d. That flexibility is
+occasionally what you want (it is how the barrier example works) and occasionally a bug you
+would like the system to catch for you. MentOS provides System V semaphores; it does not
+provide a separate mutex primitive to userspace.
 
 ### Example 1: Mutual Exclusion (Mutex)
 
@@ -471,6 +516,17 @@ Shared memory lets processes **directly access the same physical RAM**. It's the
 
 **Trade-off:** Fast, but requires manual synchronization (use semaphores for locking!).
 
+**This is worth stating flatly: shared memory provides no synchronization at all.** All it does
+is make the same physical pages visible in two address spaces. Nothing serialises access,
+nothing orders writes, and there is no notification when data changes. Two processes writing the
+same shared variable will interleave in unpredictable ways, and a reader can observe a
+half-written structure.
+
+Every realistic use of shared memory therefore pairs it with something that *does* synchronize —
+in MentOS, a semaphore. That is why the producer-consumer example below creates a semaphore set
+alongside the shared segment. Compare with a message queue, where the kernel does the
+serialisation for you: one `msgsnd` delivers one whole message to one `msgrcv`, atomically.
+
 ### How It Works
 
 ```text
@@ -707,11 +763,23 @@ int shmctl(int shmid, int cmd, struct shmid_ds *buf);
 └────────────────────┴──────────────┴───────────────┴─────────────┘
 ```
 
+The table covers only the three System V mechanisms. For completeness, the other two:
+
+| Need | Pipe | Signal |
+|---|---|---|
+| Synchronization | partial (a blocking read *is* a wait) | no |
+| Data transfer | byte stream, no message boundaries | none — a signal number only |
+| Ordering | FIFO by construction | no queueing of duplicates |
+| Persistence | dies with the last descriptor | not applicable |
+| Typical use | `cat file \| grep x` | "child exited", "please stop" |
+
 **General guidelines:**
 
 1. **Synchronization** → Semaphores
-2. **Commands/events** → Message queues
-3. **Large data** → Shared memory (+ semaphores for locking)
+2. **Commands/events with boundaries** → Message queues
+3. **Large data** → Shared memory (**always** with semaphores for locking)
+4. **A byte stream between a parent and its child** → a pipe
+5. **"Something happened, go look"** → a signal (never as a data channel)
 
 ## Common Patterns
 
@@ -769,16 +837,21 @@ ipcrm -m <shmid>
 ipcrm -a
 ```
 
-## Further Reading
+## API Reference
 
-- [[System Calls]] - IPC system calls (semget, msgget, shmget, etc.)
-- [[Kernel]] - How kernel implements IPC
-- [[Userspace Programs]] - Using IPC in programs
+The sections that follow are a per-call reference. The worked examples earlier on the page are
+the better place to start.
 
----
+### Receiving Messages (msgrcv)
 
-**Key takeaway:** IPC is about communication and synchronization. Choose the mechanism that fits your problem: semaphores for locking, message queues for commands, shared memory for large data!
+```c
+ssize_t msgrcv(int msqid, void *msgp, size_t msgsz, long msgtyp, int msgflg);
+```
 
+**Flags:**
+
+- `IPC_NOWAIT` - Return immediately instead of blocking when no matching message exists
+- `MSG_NOERROR` - Truncate the message instead of failing if it is longer than `msgsz`
 - `MSG_EXCEPT` - Receive any except type msgtyp
 
 **Returns:**
@@ -838,7 +911,7 @@ printf("Messages in queue: %lu\n", stats.msg_qnum);
 printf("Bytes in queue: %lu\n", stats.msg_cbytes);
 ```
 
-## Shared Memory
+### Shared Memory
 
 Shared memory provides fast inter-process communication by mapping the same physical memory into multiple processes' address spaces.
 
@@ -847,7 +920,7 @@ Shared memory provides fast inter-process communication by mapping the same phys
 - `kernel/inc/sys/shm.h` - Shared memory definitions
 - `kernel/src/ipc/shm.c` - Shared memory implementation
 
-### Creating/Opening Shared Memory
+#### Creating/Opening Shared Memory
 
 ```c
 #include <sys/shm.h>
@@ -867,7 +940,7 @@ int shmid = shmget(key_t key, size_t size, int shmflg);
 int shmid = shmget(5678, 4096, IPC_CREAT | 0666);
 ```
 
-### Attaching Shared Memory
+#### Attaching Shared Memory
 
 ```c
 void *addr = shmat(int shmid, const void *shmaddr, int shmflg);
@@ -898,7 +971,7 @@ if (shm_addr == (void *)-1) {
 strcpy(shm_addr, "Shared data");
 ```
 
-### Detaching Shared Memory
+#### Detaching Shared Memory
 
 ```c
 int result = shmdt(const void *shmaddr);
@@ -922,7 +995,7 @@ if (shmdt(shm_addr) < 0) {
 }
 ```
 
-### Shared Memory Control
+#### Shared Memory Control
 
 ```c
 int result = shmctl(int shmid, int cmd, struct shmid_ds *buf);

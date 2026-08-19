@@ -36,6 +36,23 @@ MentOS uses three layers (like a sandwich):
 
 **Key Idea:** The VFS (Virtual File System) is a **plug-and-play interface**. Add a new filesystem? Just implement the VFS interface!
 
+### What is mounted, and where
+
+MentOS mounts exactly two filesystems at boot, both from `kmain()`:
+
+| Mount point | Filesystem | Backing store | Set up by |
+|---|---|---|---|
+| `/` | EXT2 | the ATA disk `/dev/hda` | `vfs_mount("ext2", "/", "/dev/hda")` |
+| `/proc` | procfs | nothing — generated on demand | `procfs_module_init()` + mount |
+
+The root image is built by the `filesystem` CMake target from the contents of the `filesystem/`
+directory: `mke2fs ... -b 4096 ... rootfs.img 32M`, i.e. a **32 MiB EXT2 image with 4 KiB
+blocks**, handed to QEMU as an IDE drive. After mounting, `fhs_initialize()` creates the
+standard Filesystem Hierarchy Standard directories.
+
+procfs is a **separate filesystem driver** (`kernel/src/fs/procfs.c`), not a corner of EXT2.
+Nothing under `/proc` is stored on disk.
+
 ## 1. The VFS Layer - "The Adapter"
 
 ### What is the VFS?
@@ -46,7 +63,20 @@ The VFS is a **layer of abstraction** that says: "I don't care if you're using E
 
 ### Key VFS Data Structures
 
-Think of these as "handles" to files and directories:
+Think of these as "handles" to files and directories. The three concepts below — file
+descriptor, inode, directory entry — are the standard **Unix vocabulary**, and they are the
+right way to reason about file I/O on any Unix-like system.
+
+> **How MentOS maps onto that vocabulary.** Linux gives each concept its own kernel structure:
+> `struct inode` (the on-disk object), `struct dentry` (a name in the tree) and `struct file`
+> (one open instance, with its own position). **MentOS folds all three into a single
+> `vfs_file_t`** (`kernel/inc/fs/vfs_types.h`), which carries the name, the inode number `ino`,
+> the mode/uid/gid, *and* the read offset `f_pos` at once. Only the per-process descriptor is
+> a separate structure (`vfs_file_descriptor_t`).
+>
+> So: learn the concepts as described below, but do not expect to find `struct inode` or
+> `struct dentry` in the MentOS tree — and be aware that because `f_pos` lives inside the
+> shared `vfs_file_t`, MentOS does not cleanly separate "the file" from "this open of the file".
 
 #### **File Descriptor (fd)**
 
@@ -67,6 +97,16 @@ The kernel creates a vfs_file_descriptor_t:
 ```
 
 **Real analogy:** Like a bookmark in a book. The fd tells you WHERE YOU ARE in the file (position = page 5).
+
+**Two properties that matter in MentOS:**
+
+- A file descriptor is a **per-process index**, not a global identifier. Each `task_struct`
+  carries its own `fd_list` array, so fd 3 in one process and fd 3 in another are unrelated.
+  This is why `fork()` can duplicate descriptors (`vfs_dup_task`) without the two processes
+  fighting over numbers.
+- The table is small and **fixed**: `MAX_OPEN_FD` is **16** (`kernel/inc/fs/vfs.h`). There is no
+  growable descriptor table, so a program that leaks descriptors will hit `-EMFILE` quickly.
+  Remember that 0, 1 and 2 are already taken.
 
 #### **Inode (index node)**
 
@@ -171,6 +211,9 @@ ssize_t n = read(3, buf, 10);  // Read 10 bytes from fd #3
 EXT2 is a specific **filesystem implementation**. It says: "Here's HOW I organize data on this disk."
 
 **Implementation:** `kernel/src/fs/ext2.c`
+
+In MentOS the root image is created with a **4 KiB block size**, so where the diagrams below say
+"block", read 4096 bytes.
 
 ### Disk Layout
 
@@ -306,7 +349,9 @@ When kernel does `ls /home/user/`:
 
 **Location:** `kernel/src/fs/procfs.c`
 
-ProcFS is **not on disk** - it's **generated on-the-fly** by the kernel.
+ProcFS is **not on disk** - it's **generated on-the-fly** by the kernel. It is mounted at
+`/proc` by `kmain()` during boot (not by `/bin/init`), and it is a distinct filesystem type
+registered with the VFS — it shares no code and no storage with the EXT2 root.
 
 ```text
 Examples of procfs entries in MentOS:
@@ -326,6 +371,25 @@ Examples of procfs entries in MentOS:
 4. User reads the formatted stat line
 
 **Why?** Provides Unix-style interface to kernel data without storing anything on disk!
+
+### The standard descriptors 0, 1, 2
+
+On a conventional Unix system, the first process gets descriptors 0/1/2 backed by a **terminal
+device**, and the shell later manages the controlling terminal and job control through it.
+
+**MentOS does something simpler.** `process_create_init()` in `kernel/src/process/process.c`
+calls `vfs_open("/proc/video", ...)` three times — once `O_RDONLY`, twice `O_WRONLY` — to
+produce descriptors 0, 1 and 2:
+
+```c
+vfs_file_t *vfs_stdin  = vfs_open("/proc/video", O_RDONLY, 0);
+vfs_file_t *vfs_stdout = vfs_open("/proc/video", O_WRONLY, 0);
+vfs_file_t *vfs_stderr = vfs_open("/proc/video", O_WRONLY, 0);
+```
+
+Every later process inherits these through `fork()`. Reading and writing fds 0/1/2 behaves the
+way you expect, but there is no tty layer, no `/dev/console`, and no controlling-terminal
+concept behind them — so do not go looking for one.
 
 ### Pipes - "Files That Connect Processes"
 
@@ -348,7 +412,26 @@ cat process              grep process
     └─ EOF                  │ Done reading
 ```
 
-**Implementation:** `kernel/src/fs/pipe.c` - Creates a buffer that connects two file descriptors
+**Implementation:** `kernel/src/fs/pipe.c` - Creates a ring buffer and exposes it through the
+ordinary VFS file operations.
+
+**Why a pipe lives in the filesystem layer.** A pipe is two things at once, and it is worth
+seeing both views:
+
+- *As a communication abstraction*, it is IPC: a unidirectional byte stream between processes,
+  with blocking semantics and EOF when the write end closes. That view belongs on the [[IPC]]
+  page.
+- *As an implementation*, it is a file. `pipe()` returns two file descriptors, and `read()` and
+  `write()` on them go through exactly the same `vfs_read`/`vfs_write` dispatch as a file on
+  disk — which is why the code lives in `kernel/src/fs/` rather than `kernel/src/ipc/`.
+
+That duality is not an accident of MentOS; it is the Unix "everything is a file" design.
+
+> **Named pipes (FIFOs) are not complete.** `kernel/src/fs/pipe.c` contains FIFO-related
+> scaffolding — it sets `S_IFIFO` in file flags and reports `S_IFIFO` from `stat` — but no
+> creation path was found: `mkfifo()` is not provided, and `sys_mknod` is not among the handlers
+> registered by `syscall_init()`. Treat anonymous `pipe()` as the supported mechanism, and named
+> pipes as unfinished.
 
 ## Filesystem Operations Summary
 
@@ -726,8 +809,11 @@ int main() {
 
 **Hints:**
 
-- Superblock at block 1
-- Group descriptors follow superblock
+- The primary superblock always lives at **byte offset 1024** from the start of the volume
+  (see the comment on `ext2_superblock_t` in `kernel/inc/fs/ext2.h`). With the 1 KiB blocks of
+  classic EXT2 that happens to be "block 1"; with MentOS's 4 KiB blocks it is inside block 0.
+  Use the byte offset, not the block index.
+- Group descriptors follow the superblock
 - Each group has inode bitmap and block bitmap
 - Use direct disk I/O through `/dev/hda` (careful!)
 
@@ -753,7 +839,3 @@ int main() {
 ---
 
 **Key takeaway:** Files are just organized data on disk. The VFS abstracts the details, letting kernels support many filesystems. EXT2 shows how one filesystem organizes inodes and blocks to store everything efficiently!
-
-**Directory Listing (getdents)**
-
-```c

@@ -13,6 +13,14 @@ This page teaches you about the C Library - the bridge between your programs and
 
 **Key insight:** libc is NOT part of the kernel. It's a **separate library** that every userspace program is linked with.
 
+**How complete is it?** MentOS ships a substantial, project-provided C library: enough to build
+and run the 39 programs in `userspace/bin/` and the 46 test programs in `userspace/tests/`. It
+is **not** a conformant implementation of ISO C or POSIX, and this page should not be read as an
+API guarantee. Concretely, things you would find in a hosted libc and will *not* find here
+include `FILE *` streams (MentOS stdio works on integer file descriptors), locales, wide
+characters, and threads. When in doubt, check `lib/inc/` — if the header does not declare it,
+it does not exist.
+
 ## Why is libc Separate from the Kernel?
 
 Think about this design decision:
@@ -145,24 +153,31 @@ When you run a program, here's what happens:
    ↓
 2. Kernel jumps to _start (in crt0.S)
    ↓
-3. _start (assembly):
-   - Set EBP to 0
-   - Push pointer to main
-   - Call __libc_start_main
+3. _start (lib/src/crt0.S, assembly):
+   - mov ebp, 0        (x86 ABI: mark the end of the frame-pointer chain)
+   - push main         (pass the address of main as the first argument)
+   - call __libc_start_main
    ↓
-4. __libc_start_main (libc_start.c):
-   - Validate argc/argv/envp (as provided by the kernel)
-   - Set environ
-   - Call main(argc, argv, envp)
+4. __libc_start_main (lib/src/libc_start.c):
+   - assert that main/argv/envp are non-NULL
+   - environ = envp
+   - return main(argc, argv, envp)
    ↓
-5. main() returns exit code
+5. main()'s return value comes back in EAX
    ↓
-6. _start issues int 0x80 exit syscall
+6. _start moves EAX into EBX, puts 1 (__NR_exit) in EAX,
+   and executes int 0x80 — so the program never "returns"
+   anywhere; it exits through the kernel.
 ```
+
+Note what `_start` does **not** do: `crt0.S` pushes only `main` and relies on argc/argv/envp
+already sitting on the stack exactly where the kernel's ELF loader left them. There is no
+constructor/destructor machinery (`.init_array`, `atexit` handlers) and no dynamic-loader
+bootstrap, because MentOS links everything statically.
 
 **Key source files:**
 
-- `lib/src/crt0.S` - Assembly entry point (_start)
+- `lib/src/crt0.S` - Assembly entry point (`_start`)
 - `lib/src/libc_start.c` - `__libc_start_main` initialization before `main()`
 
 ## Memory Management: malloc and free
@@ -386,7 +401,27 @@ Every syscall in MentOS has:
 
 ### Link with libc
 
-MentOS programs are built via CMake and automatically linked against the in-tree `libc` target. If you build manually, make sure you link against the produced `libc` static library and use the same cross-compiler flags as the rest of the build.
+MentOS programs are built via CMake and automatically linked against the in-tree `libc` target.
+
+`lib/CMakeLists.txt` collects the sources with a recursive glob over `lib/src/*.c` and
+`lib/src/*.S`, builds them into a single static library target named `libc`, and exports
+`lib/inc` as a public include directory:
+
+```cmake
+file(GLOB_RECURSE LIBC_SOURCES
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/*.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/*.S")
+add_library(libc ${LIBC_SOURCES})
+target_include_directories(libc PUBLIC inc)
+```
+
+The practical consequence: **adding a new libc source file needs no CMake edit** — dropping the
+file under `lib/src/` is enough (re-run `cmake ..` so the glob is re-evaluated).
+
+Each program in `userspace/bin/CMakeLists.txt` then does
+`target_link_libraries(${TARGET_NAME} libc)` and links with `-melf_i386`, producing a **static**
+32-bit ELF executable. If you build manually, link against the produced `libc` static library
+and use the same cross-compiler flags as the rest of the build.
 
 ## Directory Structure Reference
 
@@ -424,7 +459,11 @@ lib/
    - Syscall wrappers (fork, read, write) - slower, cross to kernel
 3. **Separation is intentional** - Smaller kernel, shared code, easier updates
 4. **Your program links with libc** - Every program gets these functions
-5. **MentOS libc is POSIX-compatible** - Programs expect these functions to exist
+5. **MentOS libc is POSIX-*styled*, not POSIX-conformant** - it follows POSIX names and
+   conventions so the code looks familiar, but it implements only what the in-tree programs and
+   tests need. Check `lib/inc/` before assuming a function exists.
+6. **Everything is statically linked** - there is no dynamic loader, no `.so`, and no `LD_*`
+   environment variables in MentOS
 
 ## Further Reading
 
@@ -707,28 +746,36 @@ void warn(const char *fmt, ...);
 
 ## Runtime Startup (crt0.S)
 
-The C runtime startup file (`lib/src/crt0.S`) performs x86-specific initialization:
-
-1. **Entry Point** - Initial execution from kernel
-2. **Register Setup** - Initialize registers per calling convention
-3. **Stack Setup** - Prepare stack for argc/argv
-4. **Global Variables** - Initialize .data section
-5. **Call libc_start** - Jump to libc_start()
-6. **Call main** - Execute user program
-7. **Call exit** - Handle program termination
+The C runtime startup file (`lib/src/crt0.S`) is deliberately tiny. It is NASM syntax, and it is
+short enough to quote in full:
 
 ```asm
-.global _start
-_start:
-    ; Load arguments
-    mov %ebx, %edi          ; argc (from kernel)
-    mov %ecx, %esi          ; argv (from kernel)
-    
-    ; Call libc initialization
-    call libc_start
-    
-    ; libc_start calls main and then exit
+extern main
+extern __libc_start_main
+global _start
+
+section .text
+_start:                     ; _start is the entry point known to the linker
+    mov ebp, 0              ; Set ebp to 0 as x86 programs require
+    push main               ; Push the pointer to `main` to the stack.
+    call __libc_start_main  ; Call the libc initialization function.
+    mov ebx, eax            ; Move `main` return value to ebx.
+    mov eax, 1              ; Call the `exit` function by using `int 80`
+    int 0x80
 ```
+
+What it does:
+
+1. **Entry point** - `_start` is where the kernel's ELF loader transfers control
+2. **Frame pointer** - zeroing EBP terminates the frame-pointer chain, as the x86 ABI requires
+3. **Argument passing** - only `main`'s address is pushed; argc/argv/envp are already on the
+   stack where the kernel placed them, so `__libc_start_main` receives all four arguments
+4. **Call `__libc_start_main`** - which sets `environ` and calls `main`
+5. **Exit** - `main`'s return value (EAX) becomes the argument to `__NR_exit` (1), invoked
+   directly with `int 0x80`. The program never returns to anything
+
+Note what is absent: there is no `.data` initialization step (the ELF loader already placed
+`.data` and zeroed `.bss`), no C++ constructor pass, and no dynamic-linker hand-off.
 
 ## System Call Integration
 

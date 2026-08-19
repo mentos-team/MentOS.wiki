@@ -18,11 +18,28 @@ Install the required development tools and QEMU:
 ```bash
 sudo apt-get update && sudo apt-get upgrade -y
 sudo apt-get install -y git build-essential nasm make cmake cmake-curses-gui e2fsprogs gcc-multilib
-sudo apt-get install -y qemu-system-x86
+sudo apt-get install -y qemu-system-x86 mtools xorriso
 sudo apt-get install -y gdb cgdb
 ```
 
+What each of the less obvious ones is for:
+
+| Package | Why |
+|---|---|
+| `nasm` | assembles `boot.S` and `crt0.S` (they are NASM syntax, not GAS) |
+| `e2fsprogs` | provides `mke2fs`, which builds `rootfs.img`; also `debugfs` for inspecting it |
+| `gcc-multilib` | lets a 64-bit host GCC emit the 32-bit code MentOS needs |
+| `qemu-system-x86` | provides the `qemu-system-i386` binary the build invokes |
+| `mtools`, `xorriso` | needed by `grub-mkrescue` for the GRUB/ISO boot targets and `make qemu-test` |
+| `cmake-curses-gui` | provides `ccmake`, the interactive option browser |
+
 **Note**: On some distributions, QEMU is exposed as `qemu-system-i386` (installed by `qemu-system-x86`).
+
+**Compiler versions.** The CI is the practical compatibility reference: MentOS is built there
+with **GCC 12, 13, 14** and **Clang 17, 18, 19**
+(`.github/workflows/compiler-compatibility.yml`), and tested with GCC 14 / Clang 19
+(`.github/workflows/ubuntu.yml`). Anything in that range should work; much older compilers are
+untested.
 
 ### ARM Systems (Ubuntu ARM / Apple Silicon)
 
@@ -56,11 +73,12 @@ Once installed and in your `$PATH`, use the toolchain file when building (see [[
 For macOS, install the i686 bare-metal cross-compiler using Homebrew:
 
 ```bash
-brew install i686-elf-gcc
-brew install nasm
-brew install cmake
+brew install nasm cmake i686-elf-gcc
 brew install qemu
 ```
+
+(The first line is exactly what `.github/workflows/macos.yml` runs; `qemu` is extra, for
+actually running what you build.)
 
 When building MentOS on macOS, always use the provided toolchain file:
 
@@ -113,9 +131,14 @@ sudo apt-get install -y cgdb
 
 Now that your environment is set up:
 
-1. **[[Building MentOS]]** - Compile the operating system
-2. **[[Running MentOS]]** - Launch in QEMU
+1. **[[Building MentOS]]** - Compile the operating system. That page is the authoritative
+   reference for build targets and CMake options; this page only covers getting the tools
+   installed.
+2. **[[Running MentOS]]** - Launch in QEMU, log in (the shell is `/bin/shell`), and try the
+   userspace programs
 3. **[[Architecture]]** - Understand the project structure
+4. **[[Development Guide]]** - Make your first change
+5. **[[Debugging]]** - When something goes wrong
 
 ## Troubleshooting
 
@@ -129,7 +152,8 @@ sudo apt-get install -y qemu-system-i386
 
 ### CMake Version Too Old
 
-MentOS requires CMake 3.1+ (as specified in the root CMakeLists). Check your version:
+The root `CMakeLists.txt` declares `cmake_minimum_required(VERSION 3.1...3.22)`. Check your
+version:
 
 ```bash
 cmake --version

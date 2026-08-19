@@ -22,9 +22,11 @@ Thank you for considering contributing to MentOS! We welcome contributions from 
    cd MentOS
    ```
 
-3. **Create a branch** for your feature:
+3. **Create a branch** for your feature, **starting from `develop`** (not `main`):
 
    ```bash
+   git checkout develop
+   git pull origin develop
    git checkout -b feature/my-feature
    ```
 
@@ -112,7 +114,11 @@ Use consistent formatting:
 - **Line length**: Prefer <100 characters
 - **Whitespace**: Space after keywords, around operators
 
-Tool: `clang-format` (configuration in `.clang-format`)
+Tool: `clang-format`. **`.clang-format` in the repository root is the authoritative style
+definition** — where this page and that file disagree, the file wins. Run it before committing;
+`pre-commit` hooks are used to enforce formatting and linting.
+
+There is also a `.clang-tidy` configuration in the repository root for static analysis.
 
 ## Git Workflow
 
@@ -140,6 +146,9 @@ Detailed description (optional)
 - `chore` - Maintenance tasks
 - `revert` - Reverting previous commits
 - `security` - Security-related improvements
+- `ux` - User experience or UI improvements
+
+This list is mirrored from `.github/copilot-instructions.md`; check there if it has moved on.
 
 **Examples**:
 
@@ -152,18 +161,27 @@ git commit -m "test(mem): add buddy allocator unit tests"
 
 ### Branching Strategy
 
-- `main` - Stable release branch
-- `develop` - Integration branch (if exists)
-- `feature/<feature-name>` - New features
-- `fix/<bug-name>` - Bug fixes
-- `docs/<topic>` - Documentation
+The authoritative description is in `.github/copilot-instructions.md` in the source repository:
+
+- `main` - the latest stable, released version. Only hotfixes and release merges land here
+  directly.
+- `develop` - the integration branch. **All new features and bug fixes are merged into
+  `develop`**, not into `main`.
+- `feature/<feature-name>` - branch off `develop`, merge back into `develop`
+- `fix/<bug-name>` - bug fixes
+- `docs/<topic>` - documentation
+
+A release is cut by merging `develop` into `main`, tagging `main` with `v<version>`, and then
+merging `main` back into `develop`.
+
+The repository also prefers a **simple, linear history: use rebase over merge where possible**.
 
 ### Example Workflow
 
 ```bash
-# Start from main
-git checkout main
-git pull origin main
+# Start from develop, not main
+git checkout develop
+git pull origin develop
 
 # Create feature branch
 git checkout -b feature/add-tmpfs
@@ -178,10 +196,14 @@ git commit -m "feature(fs): add tmpfs basic structure"
 git add fs/tmpfs.c
 git commit -m "feature(fs): implement tmpfs read/write"
 
+# Keep history linear: rebase onto the latest develop before pushing
+git fetch origin
+git rebase origin/develop
+
 # Push to your fork
 git push origin feature/add-tmpfs
 
-# Create pull request on GitHub
+# Open the pull request against `develop`
 ```
 
 ## Pull Request Process

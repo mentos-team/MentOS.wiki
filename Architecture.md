@@ -51,19 +51,28 @@ Let's understand each one.
 
 ## 1. boot/ - "Turn On the Computer"
 
-**What it does:** When you power on a computer, the BIOS loads the first bit of code. That's the bootloader. Its job is simple:
+**What it does:** When you power on a computer, the firmware (BIOS/UEFI) loads a *boot loader*. On x86 that loader is what starts in 16-bit real mode and switches the CPU to 32-bit protected mode.
 
-1. Set up the CPU (enable protected mode, configure memory)
-2. Load the kernel into RAM
-3. Jump to the kernel's start address
+**MentOS does not do that part itself.** MentOS is a **Multiboot** kernel image: an external, Multiboot-compliant loader (GRUB in the shipped ISO) performs the real-mode work and hands control to MentOS with the CPU already in 32-bit protected mode, interrupts in a known state, and a Multiboot information structure available. The code under `boot/` is therefore better called MentOS's **bootstrap code**, not "the boot loader":
 
-**Why separate from kernel?** The CPU starts in a very limited "real mode" (16-bit). The bootloader does the hard work of switching to "protected mode" (32-bit) so the kernel can run normally.
+1. Validate the state handed over by the Multiboot loader
+2. Parse the embedded kernel ELF image and work out its physical/virtual bounds
+3. Build bootstrap page tables and enable paging
+4. Relocate the kernel's `PT_LOAD` segments to their link-time virtual addresses
+5. Jump to the kernel entry point (`kmain()`)
+
+**Why separate from the kernel?** The kernel is linked to run at `0xC0000000` (see `boot/linker/kernel.lds`), but it is *loaded* at a low physical address. Somebody has to set up the mappings that make the kernel's virtual addresses valid before the first kernel instruction runs. That "somebody" is the bootstrap code in `boot/`.
 
 **Files you'll see:**
 
-- `boot/src/boot.S` - Assembly code that runs first (CPU setup)
-- `boot/src/boot.c` - C code that loads the kernel
-- `boot/linker/boot.lds` - Instructions for where to put code in memory
+- `boot/src/boot.S` - The Multiboot header and `boot_entry`. Note the `bits 32` directive at the
+  top: this code is **already 32-bit** and never runs in real mode. It disables interrupts, sets
+  `esp` to the reserved 4 MiB bootstrap stack, forwards the Multiboot magic/info/`esp` values,
+  and calls `boot_main()`.
+- `boot/src/boot.c` - `boot_main()`: ELF parsing, bootstrap paging, kernel relocation, handover
+- `boot/src/multiboot.c` - Helpers for reading the Multiboot information structure
+- `boot/linker/boot.lds` - Link script for the bootstrap image
+- `boot/linker/kernel.lds` - Link script for the kernel image (this is where `0xC0000000` comes from)
 
 See also: `kernel/inc/boot/` - Kernel's boot-related header files
 
@@ -166,7 +175,7 @@ For details, see [[C Library]].
 - `ls` - List files → `userspace/bin/ls.c`
 - `cat` - Display file contents → `userspace/bin/cat.c`
 - `ps` - Show running processes → `userspace/bin/ps.c`
-- ...40+ programs total
+- ...39 programs in total, all listed in `userspace/bin/CMakeLists.txt`
 
 **Why separate from kernel?** These programs run in **ring 3** (user mode) with restrictions:
 
@@ -218,7 +227,7 @@ filesystem/          # → filesystem/ (root filesystem template)
 - **VFS layer:** `kernel/src/fs/vfs.c` - Virtual File System abstraction
 - **Drivers:** `kernel/src/fs/` - Contains ext2, procfs, pipe drivers
 
-During build, `filesystem/` becomes `rootfs.img` - a 32MB EXT2 filesystem image that MentOS mounts as `/`.
+During build, `filesystem/` becomes `rootfs.img` - a 32 MiB EXT2 filesystem image built with `mke2fs -b 4096` (see the `filesystem` target in the top-level `CMakeLists.txt`). The kernel mounts it as `/` through the ATA device `/dev/hda`.
 
 **Important:** Don't put development docs here! Anything in this folder ends up inside the OS's disk image.
 
@@ -256,7 +265,7 @@ Step 6: Boot!
 
 ```text
 ┌──────────────────────────────────────────────────────────┐
-│ 1. BIOS loads bootloader.bin                             │
+│ 1. GRUB (Multiboot loader) loads bootloader.bin          │
 │    ┌──────────────┐                                      │
 │    │ Bootloader   │──────────┐                           │
 │    │ + embedded   │          │                           │
@@ -287,7 +296,7 @@ Step 6: Boot!
 │                                                     ↓    │
 │                                              6. Shell    │
 │                                              ┌─────────┐ │
-│                                              │ /bin/sh │ │
+│                                              │/bin/shell│ │
 │                                              └─────────┘ │
 └──────────────────────────────────────────────────────────┘
 ```
@@ -326,8 +335,16 @@ Virtual Memory (what programs see):
 
 **Why this split?**
 
-- **Kernel (0xC0000000 - 0xFFFFFFFF):** Kernel code and data. All processes map the kernel here (read-only from user mode).
+- **Kernel (0xC0000000 - 0xFFFFFFFF):** Kernel code and data. Every process's page directory
+  contains the same kernel mappings, so the kernel is reachable no matter which process was
+  interrupted — but those pages have the page-table `user` bit clear, so ring 3 cannot read them
+  at all (not "read-only": *no* access). Touching them from user mode raises a page fault.
 - **User (0x00000000 - 0xBFFFFFFF):** Each process has its OWN view of this space. Process A's memory at 0x10000000 is completely different from Process B's memory at 0x10000000.
+
+In the source this boundary is `PROCAREA_END_ADDR` (`0xC0000000`) in `kernel/inc/mem/paging.h`,
+and it matches the memory regions declared in `boot/linker/kernel.lds`. The 3 GiB/1 GiB split is
+a **MentOS design choice on 32-bit x86** (Linux made the same one), not something the hardware or
+general OS theory requires.
 
 This is called **virtual memory** - each process thinks it has the whole address space to itself!
 
@@ -386,81 +403,131 @@ This protects the system from crashes and malicious code!
 
 Let's walk through the complete startup sequence:
 
-### 1. Power On → BIOS
+### 1. Power On → Firmware → GRUB
 
 ```text
 Computer powers on
     ↓
-BIOS runs (hardware's built-in firmware)
+BIOS/UEFI runs (hardware's built-in firmware)
     ↓
-BIOS looks for bootable device (hard drive, CD, USB)
+Firmware looks for a bootable device (hard drive, CD/ISO, USB)
     ↓
-BIOS loads first 512 bytes of disk (boot sector)
+Firmware starts GRUB (or another Multiboot-compliant loader)
     ↓
-BIOS jumps to that code
+GRUB does the 16-bit real mode → 32-bit protected mode work,
+loads bootloader.bin (which has kernel.bin embedded), and jumps
+to its Multiboot entry point with:
+    • EAX = 0x2BADB002 (MULTIBOOT_BOOTLOADER_MAGIC)
+    • EBX = pointer to the Multiboot information structure
 ```
 
-### 2. Bootloader Runs
+Everything above happens **before** any MentOS code runs. MentOS advertises itself to
+GRUB through the Multiboot header at the top of `boot/src/boot.S`
+(magic `0x1BADB002`, flags requesting 4 KiB module alignment and a memory map).
+
+### 2. MentOS Bootstrap Runs (already in 32-bit protected mode)
 
 ```text
-boot/src/boot.S (assembly) runs:
+boot/src/boot.S : boot_entry (bits 32 - no real mode here)
     ↓
-1. Set up minimal stack
-2. Set up Global Descriptor Table (GDT)
-    • Defines memory segments
-3. Switch from 16-bit real mode → 32-bit protected mode
-4. Call boot_main() (C code)
+1. cli                        (disable interrupts)
+2. mov esp, stack_top         (4 MiB bootstrap stack reserved in .bss)
+3. push esp / push ebx / push eax   (forward Multiboot state)
+4. call boot_main()           (C code)
 
-boot/src/boot.c runs:
+boot/src/boot.c : boot_main()
     ↓
-5. Parse multiboot info (GRUB passes memory map, modules, etc.)
-6. Load kernel binary (it's embedded in bootloader.bin)
-7. Jump to kernel entry point (kmain)
+5. Parse the embedded kernel ELF header (kernel.bin is linked into
+   bootloader.bin as the `kernel_bin` blob)
+6. Walk the PT_LOAD program headers to find the kernel's lowest and
+   highest virtual address
+7. Read the Multiboot info to find where the loaded modules end, and
+   derive the kernel's physical placement from that
+8. Fill in boot_info_t (kernel/lowmem/highmem bounds, stack base).
+   Note lowmem_phy_end is capped at 896 MiB - a MentOS implementation
+   limit, not an x86 rule
+9. __setup_boot_paging(): build a page directory that maps low memory
+   BOTH identity-mapped (so the bootstrap keeps running) AND at the
+   kernel's virtual base (0xC0000000)
+10. Load CR3 with that directory, then set CR0.PG → paging is now ON
+11. __relocate_kernel_image(): copy each PT_LOAD segment's filesz bytes
+    to its virtual address and zero-fill the (memsz - filesz) remainder
+    - this is what makes .bss start out as zeroes
+12. boot_kernel(): switch to the kernel stack and call the kernel entry
+    point (kmain) with a pointer to boot_info_t
 ```
+
+**Read this carefully:** paging is already enabled, and the GDT/IDT are *not* yet
+MentOS's own — the kernel installs those itself in step 3 below.
 
 ### 3. Kernel Initializes
 
+This is the order in `kernel/src/kernel.c:kmain()`. It is worth reading alongside the
+source, because a few steps are not where a textbook would put them — in particular
+**paging is initialized fairly late**, since the bootstrap mappings from step 2 are
+already good enough to get this far.
+
 ```text
-kernel/src/kernel.c: kmain() runs:
+kernel/src/kernel.c: kmain(boot_info_t *) runs:
     ↓
-1. Parse multiboot structure
-2. Initialize video (VGA text mode)
-3. Initialize GDT (Global Descriptor Table)
-4. Initialize IDT (Interrupt Descriptor Table)
-    • Set up exception handlers (page fault, etc.)
-    • Set up interrupt handlers (timer, keyboard)
-5. Initialize memory management:
-    • Enable paging (virtual memory)
-    • Initialize buddy allocator (page allocation)
-    • Initialize slab allocator (object allocation)
-6. Initialize Virtual File System (VFS)
-7. Mount root filesystem (rootfs.img as /)
-8. Initialize device drivers:
-    • Keyboard
-    • ATA disk
-    • RTC (real-time clock)
-    • Video
-9. Initialize scheduler
-10. Create init process (PID 1)
-    • Load /bin/init as first userspace program
-11. Enable interrupts
-12. Enter idle loop (kernel waits for interrupts)
+ 1. Copy boot_info and check the Multiboot magic (0x2BADB002)
+ 2. resource_register_init()   - resource registry
+ 3. video_init()               - VGA text mode output
+ 4. Initialize modules from the Multiboot info
+ 5. pmmngr_init()              - physical memory manager (buddy allocator, zones)
+ 6. kmem_cache_init()          - slab allocator
+ 7. init_gdt()                 - GDT + TSS descriptor  (see below)
+ 8. init_idt()                 - IDT, including vector 128 for int 0x80
+ 9. syscall_init()             - fill the syscall table, install the int 0x80 handler
+10. pic8259_init_irq()         - PIC / IRQ routing
+11. relocate_modules()
+12. paging_init()              - the kernel's own paging subsystem (replacing the
+                                 bootstrap page directory built in boot.c)
+13. vmem_init()                - virtual memory mapping helpers
+14. timer_install() / rtc_initialize()
+15. vfs_init()                 - Virtual File System
+16. ata_initialize()           - ATA disk driver
+17. ext2_initialize()          - EXT2 filesystem driver
+18. vfs_mount("ext2", "/", "/dev/hda")   - mount the root filesystem
+19. fhs_initialize()           - create the standard FHS directories
+20. mem_devs_initialize()      - memory devices
+21. procfs_module_init() + mount procfs at /proc
+    • then procv (/proc/video), procs, procipc
+22. sem_init() / msq_init() / shm_init()  - System V IPC
+23. ps2_initialize() / keyboard_initialize()
+24. scheduler_initialize()
+25. init_tasking()
+26. scheduler feedback (optional, ENABLE_SCHEDULER_FEEDBACK) + procfb
+27. Create the first userspace process:
+    • /bin/runtests if GRUB passed the "runtests" command line
+    • /bin/init otherwise
+28. fpu_install()
+29. signals_init()
+30. Switch to init's page directory and jump into user mode
 ```
+
+Two things students regularly get wrong here:
+
+- **Paging is not enabled at step 12.** It was enabled by the bootstrap code before
+  `kmain()` ever ran. Step 12 replaces the bootstrap's coarse mappings with the kernel's
+  managed page directory and its allocator-backed page tables.
+- **The GDT at step 7 is MentOS's GDT.** GRUB installed a GDT of its own to get into
+  protected mode; MentOS discards it and installs its own flat descriptors.
 
 ### 4. Userspace Starts
 
 ```text
 /bin/init runs (PID 1):
     ↓
-1. Mount /proc filesystem
-2. Fork and execute /bin/login
+1. Fork and execute /bin/login, then wait for it
+   (/proc was already mounted by the kernel, not by init)
 
 /bin/login runs:
     ↓
 1. Display login prompt
 2. Read username
 3. Validate user (check /etc/passwd)
-4. Fork and execute /bin/shell
+4. exec the user's login shell from /etc/passwd (/bin/shell)
 
 /bin/shell runs:
     ↓
@@ -501,16 +568,23 @@ Even though they "see" the same addresses, the CPU's **paging hardware** transla
 The CPU can only run one program at a time. The **scheduler** creates the illusion of multitasking:
 
 ```text
-Timer interrupt every 10ms:
+On every timer interrupt (MentOS programs the PIT at TICKS_PER_SECOND = 1193 Hz,
+see kernel/inc/hardware/timer.h):
     ↓
 1. Save current process state (registers, stack pointer)
-2. Select next process to run
-3. Load new process state
+2. Select next process to run   ← this is the scheduling *policy*
+3. Load new process state       ← this is the context switch *mechanism*
 4. Switch page directory (memory mappings)
 5. Resume execution
 ```
 
-This happens so fast (100 times per second) that it feels like programs run simultaneously!
+Steps 2 and 3 are separate ideas and are worth keeping separate in your head: swapping the
+scheduling algorithm changes step 2 only. See [[Scheduling]].
+
+Also note that the timer tick is not the *only* place this happens. In MentOS,
+`scheduler_run()` is called at the end of the timer IRQ handler, at the end of the `int 0x80`
+syscall handler, from the generic exception path, from the page-fault handler, and from signal
+delivery — so a reschedule can also happen when a process blocks in a system call.
 
 ### 4. System Calls
 
@@ -527,13 +601,17 @@ ecx = "Hello\n" // buffer
 edx = 6         // count
 INT 0x80        // trigger interrupt → kernel mode
 
-// Kernel:
-syscall_handler() {
-    switch (eax) {
-    case 4: return sys_write(ebx, ecx, edx);
-    }
+// Kernel (kernel/src/system/syscall.c):
+syscall_handler(pt_regs_t *f) {
+    // Dispatch through a table, not a switch:
+    //   sys_call_table[__NR_write] was set to sys_write by syscall_init()
+    f->eax = sys_call_table[f->eax](f->ebx, f->ecx, f->edx, f->esi, f->edi);
 }
 ```
+
+A handful of system calls (`fork`, `clone`, `execve`, `sigreturn`) are dispatched differently:
+they need the saved register frame itself, so the handler passes `pt_regs_t *f` as the single
+argument instead of unpacking registers. See [[System Calls]].
 
 ## Where to Start Exploring
 

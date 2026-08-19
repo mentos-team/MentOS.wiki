@@ -76,26 +76,50 @@ Edit `lib/inc/system/syscall_types.h`:
 #define __NR_fork       2
 #define __NR_read       3
 // ... existing syscalls ...
-#define __NR_myfunction 100  ← Add new syscall number
+#define __NR_shmget                 398  // last existing number
+#define __NR_myfunction             399  ← Add new syscall number here
+#define SYSCALL_NUMBER              400  ← and bump the table size (was 399)
 ```
+
+**Do not pick an arbitrary small number.** The numbers in this header follow the Linux/i386 ABI,
+and most low numbers are already taken (`100` is `__NR_fstatfs`, for instance) — reusing one
+would silently shadow an existing call. MentOS's own additions are appended past the Linux
+range: `__NR_waitperiod` is 387, and the System V IPC calls run 388–398.
+
+`SYSCALL_NUMBER` is the **size of the dispatch table**, not a count of implemented syscalls; the
+dispatcher rejects any number `>=` it with `-ENOSYS`. Bump it only when your new number reaches
+it. See [[System Calls]].
 
 ### 2. Implement in Kernel
 
-Create `kernel/src/system/my_function.c`:
+Put the implementation in the subsystem it belongs to — filesystem calls in `kernel/src/fs/`,
+process calls in `kernel/src/process/`, memory calls in `kernel/src/mem/`. Only genuinely
+cross-cutting calls belong in `kernel/src/system/`. Declare the prototype in
+`kernel/inc/system/syscall.h` next to the other `sys_*` declarations.
 
 ```c
+// Per-file logging setup, before any other include.
+#include "sys/kernel_levels.h"
+#define __DEBUG_HEADER__ "[MYFUN]"
+#define __DEBUG_LEVEL__  LOGLEVEL_NOTICE
+#include "io/debug.h"
+
+#include "errno.h"
 #include "process/scheduler.h"
-#include "system/printk.h"
 
 long sys_myfunction(int arg1, int arg2)
 {
-    // Your kernel code here
-    printk("sys_myfunction called with %d, %d\n", arg1, arg2);
-    
+    pr_debug("sys_myfunction called with %d, %d\n", arg1, arg2);
+
     // Access current process
     task_struct *task = scheduler_get_current_process();
-    
-    // Return value
+
+    // Validate everything that came from userspace: MentOS has no
+    // copy_from_user()/copy_to_user() helpers, so nothing does it for you.
+    if (arg2 == 0) {
+        return -EINVAL;   // errors are NEGATED errno values
+    }
+
     return arg1 + arg2;
 }
 ```
@@ -240,17 +264,31 @@ make
 
 ### Adding Custom Scheduler
 
-1. Create `kernel/src/process/sched_custom.c`
-2. Implement scheduler interface:
+A scheduling policy in MentOS is **one function**, not a new module. All policies live in
+`kernel/src/process/scheduler_algorithm.c`, and everything else — context saving, page-directory
+switching, TSS updates — is policy-independent and already handled by `scheduler_run()`.
+
+1. Add a `__scheduler_custom()` function in
+   `kernel/src/process/scheduler_algorithm.c`, guarded like the existing ones:
 
    ```c
-   void scheduler_custom_init(void);
-   task_struct *scheduler_custom_pick_next(void);
-   void scheduler_custom_enqueue(task_struct *task);
+   static inline task_struct *__scheduler_custom(runqueue_t *runqueue, bool_t skip_periodic)
+   {
+   #ifdef SCHEDULER_CUSTOM
+       /* pick and return a TASK_RUNNING entry from runqueue->queue */
+   #else
+       return __scheduler_rr(runqueue, skip_periodic);
+   #endif
+   }
    ```
 
-3. Register in `kernel/CMakeLists.txt` (add a new entry to `SCHEDULER_TYPES`)
-4. Add your implementation to `kernel/src/process/` (sources are picked up automatically)
+2. Add a branch for it in the `#if defined(SCHEDULER_RR) / #elif ...` chain in
+   `scheduler_pick_next_task()`, same file.
+3. Append `SCHEDULER_CUSTOM` to `SCHEDULER_TYPES` in `kernel/CMakeLists.txt`.
+
+No new source file and no other CMake change is needed. See [[Scheduling]] — and note that the
+five non-RR policies shipped with MentOS are deliberately incomplete student exercises, so
+`__scheduler_priority()` and friends are good templates to read.
 
 ## Adding File System Support
 
@@ -302,9 +340,12 @@ myfs_init();
 
 ## Testing Your Changes
 
-### Unit Tests
+MentOS has **two** test suites, and a kernel change usually deserves attention in both. See
+[[Unit Testing]] for the full picture.
 
-Create tests in `userspace/tests/`:
+### Userspace tests
+
+Create the test in `userspace/tests/`:
 
 ```c
 // t_myfeature.c
@@ -315,18 +356,32 @@ int main(void)
 {
     int result = myfunction(5, 10);
     assert(result == 15);
-    
+
     printf("Test passed!\n");
     return 0;
 }
 ```
 
-### Integration Tests
+Then register it in **two** places — building it is not enough for it to run:
 
-Run full test suite:
+1. add `t_myfeature.c` to `TEST_LIST` in `userspace/tests/CMakeLists.txt`;
+2. add `"t_myfeature"` to `all_tests[]` in `userspace/bin/runtests.c`.
+
+### Kernel tests
+
+If your change is below the syscall boundary (allocators, paging, VFS internals, scheduler
+data structures), add a suite under `kernel/src/tests/unit/`, expose a single
+`void test_myfeature(void)` aggregator, and register it in the `test_functions[]` table in
+`kernel/src/tests/runner.c`. Build with `-DENABLE_KERNEL_TESTS=ON`.
+
+### Running everything
 
 ```bash
-make qemu-test
+make qemu-test          # userspace suite; results in build/test.log
+```
+
+```bash
+cmake .. -DENABLE_KERNEL_TESTS=ON && make && make qemu    # kernel suite, during boot
 ```
 
 ### Manual Testing
@@ -338,7 +393,7 @@ make qemu
 
 ## Debugging Tips
 
-### 1. Use printk in Kernel
+### 1. Use the `pr_*` macros in the kernel
 
 ```c
 pr_debug("Value = %d\n", value);
@@ -346,7 +401,7 @@ pr_info("Function called\n");
 pr_err("Error occurred: %d\n", errno);
 ```
 
-See [[Debugging#kernel-logging]].
+See the *Kernel Logging* section of [[Debugging]].
 
 ### 2. Use printf in Userspace
 
@@ -410,17 +465,32 @@ pid_t pid = current->pid;
 ### Allocating Memory in Kernel
 
 ```c
-#include <mem/alloc/slab.h>
+#include "mem/alloc/slab.h"
 
-void *ptr = kmalloc(size);
+void *ptr = kmalloc(size);   // a macro over pr_kmalloc(), so allocations can be traced
+if (!ptr) {
+    return -ENOMEM;
+}
 // Use ptr
 kfree(ptr);
 ```
 
+Build with `-DENABLE_KMEM_TRACE=ON` to have every `kmalloc`/`kfree` logged with its call site.
+
 ### Copying Data Between Kernel/User Space
 
+**MentOS has no `copy_to_user()` / `copy_from_user()`.** If you have seen those in Linux
+documentation or in a generic OS tutorial, do not reach for them here — they do not exist in
+this tree, and there is no `access_ok()` either. A syscall handler runs with the calling
+process's page directory still installed, so existing handlers simply dereference user pointers
+after checking them for `NULL` and for implausible sizes. Do the same, and be aware that a bad
+user pointer will fault *inside the kernel*.
+
+For copying between two *different* address spaces (which is a different problem — it is what
+`fork()` does), there is:
+
 ```c
-#include <mem/mm/vmem.h>
+#include "mem/mm/vmem.h"
 
 // Copy between address spaces (src/dst are mm_struct_t* + virtual addrs)
 vmem_memcpy(dst_mm, dst_vaddr, src_mm, src_vaddr, size);

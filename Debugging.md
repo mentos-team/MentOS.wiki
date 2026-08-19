@@ -28,7 +28,45 @@ cd build
 make gdbinit
 ```
 
-This creates a GDB command file that tells GDB where to find symbol information for all binaries.
+`make qemu-gdb` already depends on `gdbinit`, so in practice you rarely need to run it by hand.
+The generated `build/gdb.run` contains:
+
+```gdb
+add-symbol-file <build>/mentos/kernel.bin
+add-symbol-file <build>/mentos/bootloader.bin
+add-symbol-file <...>/filesystem/bin/<each userspace program>   # one line per program
+break boot.c: boot_main
+break kernel.c: kmain
+target remote localhost:1234
+```
+
+Two consequences worth knowing:
+
+- **Every userspace program's symbols are loaded at once.** This works only because
+  `userspace/bin/CMakeLists.txt` gives each program a different `.text` address (derived from an
+  MD5 of its filename), so the symbol tables do not collide. See [[Userspace Programs]].
+- **`qemu-gdb` starts QEMU with `-s -S`**, i.e. a GDB stub on port 1234 with the CPU halted
+  before the first instruction. Nothing runs until you connect and `continue`.
+
+### Which address space am I looking at?
+
+This is the single most common source of confusion when debugging MentOS in GDB, because the
+answer changes three times during a boot:
+
+| Phase | What GDB's addresses mean |
+|---|---|
+| Before `boot_main` sets `CR0.PG` | Paging is **off**: every address is physical. `bootloader.bin` is linked at `0x00100000`, so that is literally where it is. |
+| After bootstrap paging, before `kmain` | Paging is **on**. Low memory is mapped twice — identity *and* at `0xC0000000` — so the bootstrap code keeps working at its low addresses while kernel symbols become reachable high. |
+| Inside the kernel | Kernel symbols live at `0xC0000000`+ (`boot/linker/kernel.lds`). A userspace address is below `0xC0000000` and is only meaningful **for the currently mapped process**. |
+
+Practical rules:
+
+- `x/…` on a userspace address shows you the *current* process's memory. Switch processes and
+  the same address means something else entirely.
+- If a kernel address looks like `0x001xxxxx` rather than `0xC0…`, you are still in the
+  bootstrap, not the kernel.
+- `info registers cr3` tells you which page directory is active; a change means a context switch
+  happened.
 
 ### Debugging Session
 
@@ -301,17 +339,44 @@ When a page fault occurs, kernel logs:
   CR2: 0x12345678
 ```
 
-**Error code bits**:
+**Error code bits** (x86 semantics; MentOS names them in `kernel/src/mem/page_fault.c`):
 
-- Bit 0: Page present (0 = not present, 1 = protection fault)
-- Bit 1: Write operation (0 = read, 1 = write)
-- Bit 2: User mode (0 = kernel, 1 = user)
+| Bit | Name in source | 0 means | 1 means |
+|-----|----------------|---------|---------|
+| 0 | `ERR_PRESENT` | page **not** present | page **was** present → protection violation |
+| 1 | `ERR_RW` | read | write |
+| 2 | `ERR_USER` | fault from kernel mode | fault from user mode (ring 3) |
+| 3 | `ERR_RESERVED` | — | a reserved bit was set in a paging structure |
+| 4 | `ERR_INST` | — | fault on an instruction fetch |
+
+> **A note on a misleading comment.** The `#define ERR_PRESENT 0x01` line in
+> `kernel/src/mem/page_fault.c` is documented as "Page not present", which is the **inverse** of
+> what the bit means. The code around it is correct — it prints "Page not present" when the bit
+> is *clear* — but do not take that comment at face value while debugging. The table above and
+> the Intel manual are the authority.
 
 Common causes:
 
-- **Not present + kernel**: Accessing unmapped memory
-- **Not present + user**: Accessing kernel memory from userspace
-- **Protection + user**: Writing to read-only memory
+- **Not present + kernel**: accessing unmapped memory → `kernel_panic()`
+- **Not present + user**: dereferencing a bad pointer (including NULL) → `SIGSEGV`
+- **Present + write + user**: writing to a read-only page. If the page is marked `kernel_cow`
+  this is *not* an error — `__page_handle_cow()` allocates a private copy and the instruction
+  retries. Otherwise it is a `SIGSEGV`.
+
+So: not every page fault is fatal, and not every fault panics. Kernel-mode faults panic;
+user-mode faults that cannot be resolved kill the process with `SIGSEGV`; COW faults are
+resolved silently.
+
+### Where did the failure happen?
+
+Before reaching for the debugger, work out which of these four you are in — the tools differ:
+
+| Stage | Symptom | Where to look |
+|---|---|---|
+| **Bootstrap** (`boot/`) | Triple fault / QEMU resets, nothing printed | `__debug_puts()` output on serial, `break boot.c:boot_main` |
+| **Kernel init** (`kmain`) | `[OK]`/`[FAIL]` line stops partway, or a panic | `build/serial.log`, breakpoints on the failing `*_init()` |
+| **Userspace** | Login prompt appears but a program misbehaves | `printf` in the program, plus its symbols already loaded in `gdb.run` |
+| **Test harness** | `make qemu-test` fails | `build/test.log` first (which test), then `build/serial.log` (why) |
 
 ## Crash Analysis
 

@@ -20,6 +20,7 @@ MentOS (Mentoring Operating System) is an open-source educational operating syst
 
 - **[[Debugging]]** - GDB debugging and kernel logging
 - **[[Unit Testing]]** - Writing kernel unit tests safely
+- **[[Process Management]]** - Processes, `fork()`, `execve()`, task state
 - **[[Scheduling]]** - CPU scheduling algorithms
 - **[[System Calls]]** - Adding and using system calls
 - **[[File Systems]]** - EXT2 and VFS implementation
@@ -40,8 +41,8 @@ There are many educational operating systems, but MentOS stands out by:
 
 1. Following Linux's design patterns and structures
 2. Providing comprehensive documentation
-3. Supporting multiple scheduling algorithms (RR, Priority, CFS, EDF, RM, AEDF)
-4. Including a full C library and userspace programs
+3. Offering a build-time choice of scheduling policy (RR, Priority, CFS, EDF, RM, AEDF), where Round-Robin is the complete default and the others are deliberately left as guided student exercises
+4. Including a project-provided C library and a set of userspace programs
 5. Building quickly on modern hardware (typically seconds)
 
 ### Credits
@@ -52,10 +53,16 @@ Parts of MentOS are inherited or inspired by [DreamOS](https://github.com/dreamo
 
 The following items are directly supported by the current codebase:
 
-- **Scheduling algorithms**: RR, Priority, CFS, EDF, RM, AEDF (build-time selection)
-- **File systems**: VFS with EXT2 and procfs implementations
-- **Userspace stack**: C library + user programs under userspace/
-- **Boot flow**: Multiboot/GRUB boot path in boot/ and iso/
+- **Scheduling policy**: selectable at build time through the CMake `SCHEDULER_TYPE` option
+  (`SCHEDULER_RR`, `SCHEDULER_PRIORITY`, `SCHEDULER_CFS`, `SCHEDULER_EDF`, `SCHEDULER_RM`,
+  `SCHEDULER_AEDF`; see `kernel/CMakeLists.txt`). Only `SCHEDULER_RR` — the default — is fully
+  implemented; the other branches in `kernel/src/process/scheduler_algorithm.c` contain `/*...*/`
+  placeholders and fall back to Round-Robin until a student completes them. See [[Scheduling]].
+- **File systems**: VFS with EXT2 and procfs implementations; EXT2 on `/dev/hda` is mounted as `/`
+  and procfs is mounted at `/proc`
+- **Userspace stack**: project-provided C library (`lib/`) + statically linked user programs under `userspace/`
+- **Boot flow**: Multiboot boot path in `boot/` and `iso/`; MentOS is started by a Multiboot-compliant
+  loader such as GRUB and its own bootstrap code runs in 32-bit protected mode
 
 ## 🎓 Learning Paths
 

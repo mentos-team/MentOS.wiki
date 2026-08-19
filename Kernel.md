@@ -64,7 +64,7 @@ Each box solves a specific problem. Let's understand them one by one.
 ### How It Works
 
 ```text
-Timeline (every 10ms, timer interrupt fires):
+Timeline (on every timer interrupt):
 ───────────────────────────────────────────────────>
  Program A  │ Program B  │ Program A  │ Program C
  running    │ running    │ running    │ running
@@ -72,13 +72,20 @@ Timeline (every 10ms, timer interrupt fires):
 
 The **scheduler** decides who runs next:
 
-1. Timer interrupt fires (10ms elapsed)
+1. Timer interrupt fires
 2. Save current program's state (registers, stack pointer)
 3. Pick next program to run (based on priority/fairness)
 4. Load new program's state
 5. Resume execution
 
-This happens 100 times per second, so it feels seamless!
+**In MentOS specifically**, the PIT is programmed with `TICKS_PER_SECOND` = **1193 Hz**
+(`kernel/inc/hardware/timer.h`), so the tick handler runs roughly every 0.84 ms. Textbook
+examples usually quote 100 Hz / 10 ms; that is a common Unix figure, not MentOS's.
+
+Note also that the timer tick is not the only reschedule point. `scheduler_run()` is called
+from the timer IRQ handler, at the end of the `int 0x80` syscall handler, from the generic
+exception path, from the page-fault handler, and from signal delivery — so a process that
+blocks inside a system call yields the CPU immediately rather than waiting for the next tick.
 
 ### Key Data Structure: task_struct
 
@@ -120,9 +127,14 @@ typedef struct task_struct {
 
 ### Scheduling Algorithms
 
-MentOS supports multiple scheduling algorithms (configurable at build time):
+MentOS lets you pick the scheduling policy at build time with the CMake option
+`SCHEDULER_TYPE` (`kernel/CMakeLists.txt`). All the policies below are *selectable*, but only
+Round-Robin is *implemented*: in `kernel/src/process/scheduler_algorithm.c` the other branches
+are deliberately left as `/*...*/` student exercises, and each one falls back to
+`__scheduler_rr()` until it is completed. Read the sections below as "the algorithm you are
+being asked to implement", not "what the kernel does today". See [[Scheduling]].
 
-**1. Round-Robin (RR)** - Default, simple fairness
+**1. Round-Robin (RR)** - Default, and the only complete implementation
 
 ```text
 Queue: [A, B, C]
@@ -132,9 +144,9 @@ Queue: [A, B, C]
 → Repeat
 ```
 
-**Implementation:** `kernel/src/process/scheduler.c`
+**Implementation:** `__scheduler_rr()` in `kernel/src/process/scheduler_algorithm.c` (complete)
 
-**2. Completely Fair Scheduler (CFS)** - Linux-inspired
+**2. Completely Fair Scheduler (CFS)** - Linux-inspired *(exercise: `__scheduler_cfs()`)*
 
 ```text
 Track "virtual runtime" for each process:
@@ -145,9 +157,10 @@ Track "virtual runtime" for each process:
 → Pick process with lowest vruntime (C)
 ```
 
-**Implementation:** `kernel/src/process/scheduler.c` (CFS mode)
+**Implementation:** `__scheduler_cfs()` in `kernel/src/process/scheduler_algorithm.c`
+(skeleton only — the vruntime comparison is left blank)
 
-**3. Priority-based** - Higher priority = more CPU
+**3. Priority-based** - Higher priority = more CPU *(exercise: `__scheduler_priority()`)*
 
 ```text
 Priority queue:
@@ -205,12 +218,31 @@ pid_t sys_fork(pt_regs_t *f)
 }
 ```
 
-**Key trick:** Copy-on-Write (COW)
+**The classic trick: Copy-on-Write (COW)**
+
+In mature Unix kernels, `fork()` avoids copying memory up front:
 
 - Child shares parent's memory pages
-- Pages marked "read-only"  
+- Pages marked "read-only"
 - If either writes, kernel copies the page first
-- This makes fork() fast!
+- This makes `fork()` fast!
+
+**What MentOS actually does today.** MentOS *has* the COW machinery — `vm_area_clone()` takes a
+`cow` argument, page table entries carry a `kernel_cow` bit, and `__page_handle_cow()` in
+`kernel/src/mem/page_fault.c` resolves COW faults — but `sys_fork()` does **not** use it.
+The chain is:
+
+```text
+sys_fork()  →  mm_clone(current->mm)  →  vm_area_clone(mm, area, /* cow = */ 0, GFP_HIGHUSER)
+```
+
+With `cow == 0`, `vm_area_clone()` allocates fresh physical pages for the child and does an
+eager `vmem_memcpy()` of the whole area. So in the current tree `fork()` performs a **full,
+eager copy of the address space**, and the COW path is exercised by other parts of the VM
+subsystem rather than by process creation.
+
+This is worth knowing when you measure `fork()` performance or set a breakpoint expecting
+COW faults — you will not see them coming from `fork()`.
 
 ## 2. Memory Management - "Giving Each Program Its Own Space"
 
@@ -239,21 +271,43 @@ The CPU's **Memory Management Unit (MMU)** translates virtual addresses to physi
 
 ### Page Tables
 
+Classic 32-bit x86 paging with 4 KiB pages splits a virtual address **10 / 10 / 12**:
+
 ```text
 Virtual Address: 0x12345678
+   = 0001 0010 00 | 11 0100 0101 | 0110 0111 1000
+     └── 10 bits ─┘ └── 10 bits ─┘ └─── 12 bits ──┘
+
      │
-     ├─ Top 10 bits (0x048): Index into Page Directory
+     ├─ Top 10 bits: (0x12345678 >> 22) & 0x3FF = 0x048
      │       │
      │       └──> Page Directory[0x048] → Points to Page Table
      │                  │
-     ├─ Next 10 bits (0x0D1): Index into Page Table
+     ├─ Next 10 bits: (0x12345678 >> 12) & 0x3FF = 0x345
      │       │
-     │       └──> Page Table[0x0D1] → Physical Page Frame (0x00400)
+     │       └──> Page Table[0x345] → (assume it holds frame number 0x00400)
      │
-     └─ Bottom 12 bits (0x678): Offset within page
+     └─ Bottom 12 bits: 0x12345678 & 0xFFF = 0x678   (offset within page)
              │
              └──> Physical Address: (0x00400 × 4096) + 0x678 = 0x00400678
 ```
+
+Two things to be careful about when reading this example:
+
+- The **directory index, table index and offset are derived from the virtual address** — you can
+  recompute all three with the shifts shown above. (An earlier version of this page used `0x0D1`
+  as the page-table index; that value does not follow from `0x12345678`. The correct index is
+  `0x345`.)
+- The **frame number `0x00400` is not** derived from the virtual address. It is whatever the
+  operating system stored in that page table entry; here we simply *assume* the value `0x00400`
+  so the arithmetic has something to work with. Change the page table contents and the physical
+  address changes, while the three indices stay the same.
+
+One more consequence worth remembering: the CPU caches these translations in the **TLB**. If you
+modify a page directory or page table entry for an address that has already been touched, the
+hardware keeps using the stale translation until the entry is invalidated (`invlpg`, or a CR3
+reload — which is what switching page directory during a context switch does). Page tables are
+*not* re-read on every memory access.
 
 **Data structures:**
 
@@ -333,7 +387,8 @@ VFS Layer:
    → Parse path: / → home → user → file.txt
    → Resolve to a filesystem object
    → Create vfs_file_t structure
-   → Return file descriptor (integer)
+   → Install it in the calling task's fd_list and return that slot's index
+     (a file descriptor is a PER-PROCESS index, not a global identifier)
         ↓
 EXT2 Filesystem Driver:
    ext2_read(inode, buffer, offset, count)
@@ -350,7 +405,14 @@ ATA Disk Driver:
 
 ### Key Data Structures
 
-MentOS exposes VFS objects via `vfs_file_t` and related types (see `kernel/inc/fs/vfs_types.h`):
+MentOS exposes VFS objects via `vfs_file_t` and related types (see `kernel/inc/fs/vfs_types.h`).
+
+**A terminology warning before you read this.** In Linux, the responsibilities below are split
+across three structures: `struct inode` (the on-disk object: owner, mode, size, link count),
+`struct dentry` (the name and its place in the tree) and `struct file` (one open instance, with
+its own file position). MentOS folds all three into a single `vfs_file_t`, which carries the
+name, the inode number, the permissions **and** `f_pos` at once. The Unix *concepts* still
+apply, but do not expect a one-to-one mapping onto Linux's VFS.
 
 ```c
 typedef struct vfs_file {
@@ -394,7 +456,7 @@ See [[File Systems]] for complete details.
 
 ```text
 Hardware Interrupts (IRQs):
-  IRQ 0: Timer (fires every 10ms)
+  IRQ 0: Timer (MentOS programs the PIT at 1193 Hz)
   IRQ 1: Keyboard
   IRQ 14/15: Disk (ATA)
 
@@ -514,52 +576,80 @@ void ata_read_sector(uint32_t lba, void *buffer) {
 
 When the bootloader jumps to the kernel, here's what happens:
 
+`kmain()` does **not** start from a bare CPU. By the time it runs, the bootstrap code in
+`boot/` has already put the CPU in 32-bit protected mode, built bootstrap page tables and
+enabled paging. `kmain()` receives a `boot_info_t *` describing that state.
+
+The following mirrors the real order in `kernel/src/kernel.c`; note especially that
+`paging_init()` comes *after* the descriptor tables and the syscall table, because the
+bootstrap mappings are good enough until then.
+
 ```c
 // kernel/src/kernel.c
-void kmain(multiboot_info_t *mboot_info)
+int kmain(boot_info_t *boot_informations)
 {
-    // 1. Video
-    video_init();
-    printf("MentOS starting...\n");
-    
-    // 2. Descriptor tables
-    gdt_init();    // Global Descriptor Table (memory segments)
-    idt_init();    // Interrupt Descriptor Table
-    
-    // 3. Memory
-    paging_init(mboot_info);       // Enable virtual memory
-    buddy_init();                  // Physical page allocator
-    slab_init();                   // Object allocator
-    
-    // 4. Interrupts
-    pic_init();                    // Programmable Interrupt Controller
-    timer_init(100);               // Timer at 100 Hz
-    keyboard_init();               // Keyboard driver
-    
-    // 5. File system
-    vfs_init();                    // Virtual File System
-    ext2_init();                   // EXT2 driver
-    procfs_init();                 // /proc filesystem
-    
-    // 6. Mount root filesystem
-    vfs_mount("/", rootfs_image);
-    
-    // 7. Scheduler
-    scheduler_init();
-    
-    // 8. Create init process (PID 1)
-    task_struct *init = create_process("/bin/init");
-    scheduler_add_task(init);
-    
-    // 9. Enable interrupts
-    sti();
-    
-    // 10. Idle loop
-    while (1) {
-        hlt();  // Wait for interrupt
-    }
+    boot_info = *boot_informations;
+    // Refuse to boot unless a Multiboot loader put 0x2BADB002 in EAX.
+    if (boot_info.magic != MULTIBOOT_BOOTLOADER_MAGIC) { return 1; }
+
+    resource_register_init();      //  1. resource registry
+    video_init();                  //  2. VGA text mode
+    /* ...initialize Multiboot modules... */
+
+    pmmngr_init(&boot_info);       //  3. physical memory manager (buddy allocator, zones)
+    kmem_cache_init();             //  4. slab allocator
+
+    init_gdt();                    //  5. GDT + TSS descriptor
+    init_idt();                    //  6. IDT (including vector 128 for int 0x80)
+    syscall_init();                //  7. fill sys_call_table, install the int 0x80 handler
+    pic8259_init_irq();            //  8. PIC / IRQ routing
+    relocate_modules();
+
+    paging_init(&boot_info);       //  9. the kernel's OWN paging subsystem
+    vmem_init();                   // 10. virtual memory mapping helpers
+
+    timer_install();               // 11. PIT
+    rtc_initialize();              //     real-time clock
+
+    vfs_init();                    // 12. Virtual File System
+    ata_initialize();              // 13. ATA disk driver
+    ext2_initialize();             // 14. EXT2 filesystem driver
+    vfs_mount("ext2", "/", "/dev/hda");   // 15. mount the root filesystem
+    fhs_initialize();              // 16. create the standard FHS directories
+    mem_devs_initialize();         // 17. memory devices
+    procfs_module_init();          // 18. procfs, then mounted at /proc
+    /* ...procv (/proc/video), procs, procipc... */
+
+    sem_init(); msq_init(); shm_init();   // 19. System V IPC
+
+    ps2_initialize(); keyboard_initialize();  // 20. PS/2 + keyboard
+
+    scheduler_initialize();        // 21. scheduler
+    init_tasking();                // 22. process management
+    /* ...optional scheduler feedback... */
+
+    // 23. First userspace process: /bin/runtests when GRUB passed the
+    //     "runtests" command line, /bin/init otherwise.
+    process_create_init(runtests ? "/bin/runtests" : "/bin/init");
+
+    fpu_install();                 // 24. FPU
+    signals_init();                // 25. signals
+
+    // 26. Switch to init's page directory and jump into user mode.
+    paging_switch_pgd(init_process->mm->pgd);
+    scheduler_enter_user_jmp(/* ... */);
 }
 ```
+
+**Common misreadings of this sequence:**
+
+- *"Step 9 turns paging on."* No — paging was turned on by `boot/src/boot.c` before `kmain()`.
+  `paging_init()` replaces the bootstrap page directory with the kernel's managed one.
+- *"The kernel ends in an idle loop."* It does not fall through to `hlt()`. It jumps into the
+  init process and never returns; from then on the kernel only runs in response to interrupts,
+  exceptions and system calls.
+- *"`/proc` is mounted by init."* It is mounted by the kernel, in step 18, before any userspace
+  process exists.
 
 ## Key Kernel Concepts
 
@@ -579,7 +669,7 @@ The timer interrupt **preempts** (forcibly pauses) the running program:
 ```text
 Program A running
     ↓
-Timer interrupt (10ms elapsed)
+Timer interrupt fires
     ↓
 Kernel scheduler picks Program B
     ↓
@@ -626,16 +716,23 @@ _syscall3(read, int, fd, void *, buf, size_t, count) {
     return eax;
 }
 
-// Kernel:
-void syscall_handler(pt_regs_t *regs) {
-    uint32_t syscall_num = regs->eax;
-    switch (syscall_num) {
-    case 3:  // read
-        regs->eax = sys_read(regs->ebx, regs->ecx, regs->edx);
-        break;
+// Kernel (kernel/src/system/syscall.c):
+void syscall_handler(pt_regs_t *f) {
+    if (f->eax >= SYSCALL_NUMBER) {          // out of table range
+        f->eax = -ENOSYS;
+    } else {
+        // Dispatch through a table, not a switch. syscall_init() stored
+        // sys_read at sys_call_table[__NR_read].
+        SystemCall5 fun = (SystemCall5)sys_call_table[f->eax];
+        f->eax = fun(f->ebx, f->ecx, f->edx, f->esi, f->edi);
     }
+    scheduler_run(f);                        // a syscall is a reschedule point
 }
 ```
+
+`fork`, `clone`, `execve` and `sigreturn` are dispatched differently: instead of unpacking
+registers, the handler passes the saved register frame `pt_regs_t *f` itself, because those
+calls have to read and modify the frame the CPU will return through.
 
 ## Exploring the Kernel Code
 
@@ -678,47 +775,49 @@ kernel/
 │       └── isr.c          # Interrupt Service Routines
 ```
 
-## Further Reading
+## Kernel Subsystem Reference
 
-- [[Architecture]] - Overall system structure
-- [[System Calls]] - How userspace talks to kernel
-- [[Scheduling]] - CPU scheduling algorithms explained
-- [[File Systems]] - VFS and EXT2 details
-- [[Userspace Programs]] - How programs use kernel services
-- [[Debugging]] - How to debug kernel code
+The sections below are a per-subsystem reference; the narrative walkthrough above is the
+better starting point if you are reading this page for the first time.
 
----
+### Interrupt Service Routines
 
-**Key takeaway:** The kernel is not magic - it's code that manages hardware and provides services. Start with one subsystem (e.g., scheduler) and trace through how it works!
-.extern isr_handler
-.extern irq_handler
+Handlers are registered through the helpers declared in `kernel/inc/descriptor_tables/isr.h`:
 
-// Register handler
-interrupt_handler_install(vector, handler_func, flags)
+```c
+// CPU exceptions and software interrupts (vector 0-31, plus 128 for int 0x80)
+int isr_install_handler(unsigned i, interrupt_handler_t handler, char *description);
 
+// Hardware IRQs (IRQ 0-15, mapped by the PIC onto vectors 32-47)
+int irq_install_handler(unsigned i, interrupt_handler_t handler, char *description);
+```
+
+For example, `syscall_init()` ends with:
+
+```c
+isr_install_handler(SYSTEM_CALL, &syscall_handler, "syscall_handler");
 ```
 
 ### Device Drivers
 
 Located in `kernel/src/drivers/`
 
-**Implemented Drivers:**
+**Implemented Drivers** (`kernel/src/drivers/`):
 
-- **Keyboard** - PS/2 keyboard input handling
-- **ATA** - IDE/ATA disk driver for reading sectors
-- **RTC** (Real-Time Clock) - System time and calendar
-- **Video** - VGA text mode display (80x25 console)
+- **PS/2 + Keyboard** (`ps2.c`, `keyboard/`) - PS/2 controller and keyboard input handling
+- **ATA** (`ata.c`) - IDE/ATA disk driver; this is what backs `/dev/hda`
+- **RTC** (`rtc.c`) - Real-time clock: system time and calendar
+- **Mouse** (`mouse.c`), **FDC** (`fdc.c`), **memory devices** (`mem.c`)
 
-**Driver Interface:**
+Related, but living elsewhere in the tree:
 
-```c
-typedef struct device_driver {
-    const char *name;
-    int (*probe)(void);         // Detect hardware
-    int (*init)(void);          // Initialize
-    void (*interrupt)(void);    // Handle interrupt
-} device_driver_t;
-```
+- **Video** - VGA text mode console, in `kernel/src/io/video.c`
+- **FPU** (`kernel/src/devices/fpu.c`) and **PCI** (`kernel/src/devices/pci.c`)
+
+**Driver interface:** MentOS deliberately has **no** generic driver-model struct. Each driver
+exposes its own `*_initialize()` entry point, which `kmain()` calls directly and which
+registers an IRQ handler through `irq_install_handler()` when it needs one. Do not go looking
+for a `device_driver_t` — there isn't one.
 
 ### I/O and Debugging
 
@@ -726,21 +825,25 @@ Located in `kernel/inc/io/` and `kernel/src/io/`
 
 **Kernel Logging:**
 
-- 8 log levels (0=EMERGENCY to 7=DEBUG)
-- Per-file log level control
-- Debug macros: `pr_err()`, `pr_warn()`, `pr_notice()`, `pr_debug()`
+- 8 log levels (0=`EMERG` to 7=`DEBUG`), plus `LOGLEVEL_DEFAULT`
+- Per-file log level control, by defining `__DEBUG_HEADER__` and `__DEBUG_LEVEL__` **before**
+  including `io/debug.h`
+- Debug macros: `pr_emerg()`, `pr_crit()`, `pr_err()`, `pr_warning()`, `pr_notice()`,
+  `pr_debug()`
 
 **Available Log Levels:**
 
 ```c
-#define LOGLEVEL_EMERGENCY  0  // System unusable
-#define LOGLEVEL_ALERT      1  // Immediate action required
-#define LOGLEVEL_CRITICAL   2  // Critical conditions
-#define LOGLEVEL_ERROR      3  // Error conditions
-#define LOGLEVEL_WARNING    4  // Warning conditions
-#define LOGLEVEL_NOTICE     5  // Normal but significant
-#define LOGLEVEL_INFO       6  // Informational
-#define LOGLEVEL_DEBUG      7  // Debug information
+// lib/inc/sys/kernel_levels.h
+#define LOGLEVEL_DEFAULT (-1)  // default-level messages
+#define LOGLEVEL_EMERG   0     // system is unusable
+#define LOGLEVEL_ALERT   1     // action must be taken immediately
+#define LOGLEVEL_CRIT    2     // critical conditions
+#define LOGLEVEL_ERR     3     // error conditions
+#define LOGLEVEL_WARNING 4     // warning conditions
+#define LOGLEVEL_NOTICE  5     // normal but significant condition
+#define LOGLEVEL_INFO    6     // informational
+#define LOGLEVEL_DEBUG   7     // debug-level messages
 ```
 
 **Debug Functions:**
@@ -752,7 +855,8 @@ Located in `kernel/inc/io/` and `kernel/src/io/`
 
 Located in `kernel/inc/system/` and `kernel/src/system/`
 
-Over 60 system calls implemented across categories:
+`syscall_init()` in `kernel/src/system/syscall.c` currently registers **77** handlers, across
+these categories (the authoritative list is that function itself):
 
 - **Process Management** - fork, exec, exit, wait, getpid, setpgid, signals
 - **File Operations** - open, close, read, write, lseek, stat, chmod
@@ -765,30 +869,40 @@ Over 60 system calls implemented across categories:
 
 See [[System Calls]] page for complete reference.
 
-## Initialization Sequence
+### Initialization Sequence
+
+See **Kernel Initialization Sequence** above for the real order taken from
+`kernel/src/kernel.c:kmain()`. In outline:
 
 ```text
-1. Boot Assembly (stack.S)
-   ├─ Set up minimal stack
-   └─ Jump to kernel_main()
+1. External Multiboot loader (GRUB)
+   └─ Real mode → protected mode, load bootloader.bin, jump to boot_entry
 
-2. kernel_main() (kernel.c)
-   ├─ Parse multiboot info
-   ├─ Initialize GDT
-   ├─ Initialize IDT
-   ├─ Enable paging
-   ├─ Initialize memory allocators
-   ├─ Initialize VFS
-   ├─ Initialize scheduler
-   ├─ Initialize devices
-   ├─ Load initial programs
-   └─ Enable interrupts
+2. MentOS bootstrap (boot/src/boot.S, boot/src/boot.c)
+   ├─ Set up the 4 MiB bootstrap stack
+   ├─ Parse the embedded kernel ELF
+   ├─ Build bootstrap page tables and ENABLE PAGING
+   ├─ Relocate the kernel's PT_LOAD segments
+   └─ Jump to kmain()
 
-3. Scheduler takes over
-   └─ Execute init process
+3. kmain() (kernel/src/kernel.c)
+   ├─ Check the Multiboot magic (0x2BADB002)
+   ├─ Physical memory manager, then slab allocator
+   ├─ GDT, IDT, syscall table, PIC
+   ├─ paging_init() — replace the bootstrap page directory
+   ├─ Timer, RTC
+   ├─ VFS, ATA, EXT2, mount / from /dev/hda, FHS, procfs at /proc
+   ├─ System V IPC (sem, msq, shm)
+   ├─ PS/2 and keyboard
+   ├─ Scheduler and tasking
+   ├─ Create /bin/init (or /bin/runtests in test mode)
+   └─ FPU, signals
+
+4. Jump into the init process
+   └─ The kernel never returns; it runs only on interrupts, exceptions and syscalls
 ```
 
-## Context Switching
+### Context Switching
 
 The scheduler performs context switching through:
 
@@ -822,44 +936,77 @@ void scheduler_run(pt_regs_t *f) {
 }
 ```
 
-## Exception Handling
+### Exception Handling
 
 The kernel handles CPU exceptions like page faults, general protection faults, etc.
 
 ### Example: Page Fault Handler
 
+Not every page fault is an error. The x86 CPU pushes an **error code** whose low bits say what
+happened; MentOS names them in `kernel/src/mem/page_fault.c`:
+
+| Bit | Mask | Meaning when **set** |
+|-----|------|----------------------|
+| 0 | `ERR_PRESENT` | The page *was* present → this is a protection violation, not a missing page |
+| 1 | `ERR_RW` | The access was a **write** |
+| 2 | `ERR_USER` | The access came from **user mode** (ring 3) |
+| 3 | `ERR_RESERVED` | A reserved bit was set in a paging structure |
+| 4 | `ERR_INST` | The fault happened on an instruction fetch |
+
+> **Careful:** bit 0 set means the page **was present**. The doc comment on `ERR_PRESENT` in
+> `kernel/src/mem/page_fault.c` currently reads "Page not present", which is the inverse of what
+> the bit means; the *code* uses it correctly (`if (!(err_code & ERR_PRESENT)) ... "Page not
+> present"`). Trust the code and the Intel manual, not that comment.
+
+The handler's behaviour depends on who faulted and why:
+
 ```c
-void page_fault_handler(pt_regs_t *regs) {
-    unsigned long addr;
-    asm("mov %%cr2, %0" : "=r" (addr));
-    
-    // Check if fault address is in a valid vm_area
-    vm_area_t *vma = find_vma(current, addr);
-    if (!vma) {
-        // Invalid access - send SIGSEGV signal
-        send_sig(SIGSEGV, current);
-    } else {
-        // Allocate page on demand
-        allocate_page_on_fault(vma, addr);
+// kernel/src/mem/page_fault.c (shape of the logic, simplified)
+void page_fault_handler(pt_regs_t *f) {
+    uint32_t addr = get_cr2();
+
+    // 1. Copy-on-write: the page is present but marked kernel_cow, and this was
+    //    a write. Allocate a private copy and let the instruction retry.
+    if (entry && entry->kernel_cow) {
+        __page_handle_cow(entry);
+        return;
     }
+
+    // 2. A user-mode fault we cannot resolve: kill the offending process.
+    if (task && (f->err_code & ERR_USER)) {
+        sys_kill(task->pid, SIGSEGV);
+        scheduler_run(f);
+        return;
+    }
+
+    // 3. A kernel-mode fault we cannot resolve: there is nobody to blame and
+    //    no safe way to continue.
+    __page_fault_panic(f, addr);
 }
 ```
 
-## Process Lifecycle
+So: user faults can end in `SIGSEGV`, resolvable COW faults are fixed up silently, and
+**kernel** faults panic. It is not true that every page fault panics.
+
+### Process Lifecycle
 
 ```text
 1. Process Creation (fork)
    ├─ Allocate new task_struct
-   ├─ Copy parent's memory (with COW)
+   ├─ Clone parent's memory (mm_clone → vm_area_clone with cow = 0,
+   │    i.e. an EAGER copy in the current tree — see "Creating Processes" above)
    ├─ Copy file descriptors
    ├─ Copy signal handlers
    └─ Add to scheduler runqueue
 
 2. Process Execution (exec)
-   ├─ Load ELF binary
-   ├─ Clear old memory maps
-   ├─ Set up new address space
+   ├─ Check the file is executable (ELF ET_EXEC, or a #! script)
+   ├─ Destroy the old mm and build a blank address space
+   ├─ Load the ELF PT_LOAD segments
    └─ Jump to entry point
+   (NOTE: the old image is torn down before the new one is known to load
+    successfully. See [[Process Management]] — this differs from the usual
+    Unix guarantee that a failed execve() leaves the process untouched.)
 
 3. Process Termination (exit)
    ├─ Close file descriptors
@@ -868,8 +1015,6 @@ void page_fault_handler(pt_regs_t *regs) {
    ├─ Reparent children to init
    └─ Remove from scheduler
 ```
-
-## Key Design Patterns
 
 ## Further Reading
 
