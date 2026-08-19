@@ -202,8 +202,9 @@ Processes are scheduled from a run queue (`runqueue_t`) and can be in these stat
 
 MentOS lets you **select** a scheduling policy at build time via the CMake `SCHEDULER_TYPE`
 option, but only `SCHEDULER_RR` (the default) is fully implemented; the Priority, CFS, EDF, RM
-and AEDF branches in `kernel/src/process/scheduler_algorithm.c` are student exercises that
-currently fall back to Round-Robin. See [[Scheduling]] for a full overview.
+and AEDF branches in `kernel/src/process/scheduler_algorithm.c` are student exercises. Selecting
+one of them intentionally causes the build to fail at the exercise placeholders until the missing
+implementation is completed. See [[Scheduling]] for a full overview.
 
 ## Signals (process-level events)
 

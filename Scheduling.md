@@ -30,11 +30,11 @@ Selectable is not the same as implemented. In the current tree:
 | Policy | CMake value | Status |
 |---|---|---|
 | Round-Robin | `SCHEDULER_RR` (default) | **Complete.** `__scheduler_rr()` is fully written. |
-| Priority | `SCHEDULER_PRIORITY` | **Teaching scaffold.** The comparison and the `min` initialiser are literal `/*...*/` gaps. |
-| CFS | `SCHEDULER_CFS` | **Teaching scaffold.** The vruntime comparison is a `/* ... */` gap. |
-| EDF | `SCHEDULER_EDF` | **Teaching scaffold.** |
-| RM | `SCHEDULER_RM` | **Teaching scaffold.** |
-| AEDF | `SCHEDULER_AEDF` | **Teaching scaffold.** |
+| Priority | `SCHEDULER_PRIORITY` | **Exercise scaffold.** The comparison and the `min` initialiser are literal `/*...*/` placeholders. |
+| CFS | `SCHEDULER_CFS` | **Exercise scaffold.** The vruntime comparison is a `/*...*/` placeholder. |
+| EDF | `SCHEDULER_EDF` | **Exercise scaffold.** |
+| RM | `SCHEDULER_RM` | **Exercise scaffold.** |
+| AEDF | `SCHEDULER_AEDF` | **Exercise scaffold.** |
 
 Each scaffold is written as:
 
@@ -42,17 +42,38 @@ Each scaffold is written as:
 static inline task_struct *__scheduler_cfs(runqueue_t *runqueue, bool_t skip_periodic)
 {
 #ifdef SCHEDULER_CFS
-    /* ... the part you are asked to write ... */
+    time_t min = /*...*/;                 // <- the part you are asked to write
+    /* ... */
     return next;
 #else
-    return __scheduler_rr(runqueue, skip_periodic);   // fallback when not selected
+    return __scheduler_rr(runqueue, skip_periodic);
 #endif
 }
 ```
 
-so a build configured with, say, `SCHEDULER_CFS` will compile and boot, but will not behave like
-CFS until the gaps are filled in. **If you switch `SCHEDULER_TYPE` and see no behavioural
-change, that is why — not a bug in your test.**
+**Selecting a scaffolded policy intentionally causes the build to fail at the exercise
+placeholders until the missing implementation is completed.** `/*...*/` is a comment, so
+`time_t min = /*...*/;` reaches the compiler as `time_t min = ;` — a syntax error. For example:
+
+```console
+$ cmake .. -DSCHEDULER_TYPE=SCHEDULER_CFS && make
+kernel/src/process/scheduler_algorithm.c:151:33: error: expected expression before ';' token
+  151 |     time_t min         = /*...*/;
+      |                                 ^
+```
+
+**That error is the assignment, not a broken checkout.** Throughout MentOS, `/* ... */` marks a
+deliberately incomplete section left for you to write; treat it as an exercise marker before
+suspecting a defect.
+
+Two details worth reading correctly in the snippet above:
+
+- The `#else return __scheduler_rr(...)` arm is **not** a runtime fallback. It is compiled only
+  when that policy is *not* selected, and in that configuration the function is never called —
+  `scheduler_pick_next_task()` dispatches through an `#if defined / #elif` chain. Its job is to
+  keep the unselected functions well-formed.
+- Selecting *no* policy at all is a different, also-loud failure:
+  `#error "You should enable a scheduling algorithm!"`.
 
 This is deliberate: these are the exercises the course is built around. The algorithm
 descriptions below are therefore best read as *specifications of what you are being asked to
@@ -98,7 +119,7 @@ first `TASK_RUNNING` entry — which is exactly what makes it round-robin rather
 
 ### 2. Priority-Based Scheduler
 
-> **Status: teaching scaffold.** `__scheduler_priority()` has `/*...*/` gaps and falls back to Round-Robin. The doc comment above it in the source spells out the pitfall you are meant to find.
+> **Status: exercise scaffold.** `__scheduler_priority()` has `/*...*/` placeholders; selecting `SCHEDULER_PRIORITY` makes the build fail there until you complete it. The doc comment above it in the source spells out the pitfall you are meant to find.
 
 **Type**: Priority-based, preemptive  
 **Best for**: Systems with varied workload priorities
@@ -140,7 +161,7 @@ sched_setparam(pid, &param);
 
 ### 3. Completely Fair Scheduler (CFS)
 
-> **Status: teaching scaffold.** `__scheduler_cfs()` has `/* ... */` gaps and falls back to Round-Robin.
+> **Status: exercise scaffold.** `__scheduler_cfs()` has `/*...*/` placeholders; selecting `SCHEDULER_CFS` makes the build fail there until you complete it.
 
 **Type**: Fair-share, time-based  
 **Best for**: Desktop/server systems, Linux-like behavior
@@ -178,7 +199,7 @@ cmake .. -DSCHEDULER_TYPE=SCHEDULER_CFS
 
 ### 4. Earliest Deadline First (EDF)
 
-> **Status: teaching scaffold.** `__scheduler_edf()` falls back to Round-Robin until completed.
+> **Status: exercise scaffold.** Selecting `SCHEDULER_EDF` makes the build fail at the `/*...*/` placeholders in `__scheduler_edf()` until you complete it.
 
 **Type**: Real-time, dynamic priority  
 **Best for**: Real-time systems with explicit deadlines
@@ -213,7 +234,7 @@ sched_setparam(pid, &param);
 
 ### 5. Rate Monotonic (RM)
 
-> **Status: teaching scaffold.** `__scheduler_rm()` falls back to Round-Robin until completed.
+> **Status: exercise scaffold.** Selecting `SCHEDULER_RM` makes the build fail at the `/*...*/` placeholders in `__scheduler_rm()` until you complete it.
 
 **Type**: Real-time, static priority  
 **Best for**: Periodic real-time tasks
@@ -248,7 +269,7 @@ sched_setparam(pid, &param);
 
 ### 6. Adaptive Earliest Deadline First (AEDF)
 
-> **Status: teaching scaffold.** `__scheduler_aedf()` falls back to Round-Robin until completed.
+> **Status: exercise scaffold.** Selecting `SCHEDULER_AEDF` makes the build fail at the `/*...*/` placeholders in `__scheduler_aedf()` until you complete it.
 
 **Type**: Real-time, adaptive  
 **Best for**: Mixed periodic/aperiodic real-time workloads
@@ -718,9 +739,16 @@ int main() {
 - RR: More balanced CPU distribution
 - Priority: High-priority processes get more CPU
 
-**Expected result today:** *no difference*. `__scheduler_priority()` is still a scaffold and
-falls back to `__scheduler_rr()`, so both builds behave identically. Making step 4 produce a
-real difference is the exercise.
+**What happens today:** step 3 does not get as far as running. `__scheduler_priority()` is still
+an exercise scaffold, so configuring with `SCHEDULER_PRIORITY` makes the build stop at its
+`/*...*/` placeholders:
+
+```console
+kernel/src/process/scheduler_algorithm.c:107:33: error: expected expression before ';' token
+```
+
+Implementing `__scheduler_priority()` so that this exercise can be completed — and then produces
+the difference described above — *is* the assignment.
 
 ### Exercise 5: Understand Preemption
 

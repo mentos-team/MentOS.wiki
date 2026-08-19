@@ -142,8 +142,9 @@ When a marker is not `[x]`, the entry says why.
 
 All six are **selectable** through the CMake `SCHEDULER_TYPE` option, but selectable is not
 implemented — the non-RR branches in `kernel/src/process/scheduler_algorithm.c` contain `/*...*/`
-gaps and fall back to Round-Robin. They are the exercises the course is built around. See
-[[Scheduling]].
+exercise placeholders, and selecting one of them intentionally causes the build to fail there
+until the missing implementation is completed. They are the exercises the course is built
+around. See [[Scheduling]].
 
 - [x] Round-Robin (RR) — the default, and the only complete implementation
 - [e] Priority-based — `__scheduler_priority()`

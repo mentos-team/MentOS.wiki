@@ -56,8 +56,9 @@ The following items are directly supported by the current codebase:
 - **Scheduling policy**: selectable at build time through the CMake `SCHEDULER_TYPE` option
   (`SCHEDULER_RR`, `SCHEDULER_PRIORITY`, `SCHEDULER_CFS`, `SCHEDULER_EDF`, `SCHEDULER_RM`,
   `SCHEDULER_AEDF`; see `kernel/CMakeLists.txt`). Only `SCHEDULER_RR` — the default — is fully
-  implemented; the other branches in `kernel/src/process/scheduler_algorithm.c` contain `/*...*/`
-  placeholders and fall back to Round-Robin until a student completes them. See [[Scheduling]].
+  implemented; the other branches in `kernel/src/process/scheduler_algorithm.c` are left as
+  `/*...*/` exercise placeholders. Selecting one of them **intentionally makes the build fail at
+  those placeholders** until the missing implementation is completed. See [[Scheduling]].
 - **File systems**: VFS with EXT2 and procfs implementations; EXT2 on `/dev/hda` is mounted as `/`
   and procfs is mounted at `/proc`
 - **Userspace stack**: project-provided C library (`lib/`) + statically linked user programs under `userspace/`

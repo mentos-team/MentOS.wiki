@@ -130,9 +130,10 @@ typedef struct task_struct {
 MentOS lets you pick the scheduling policy at build time with the CMake option
 `SCHEDULER_TYPE` (`kernel/CMakeLists.txt`). All the policies below are *selectable*, but only
 Round-Robin is *implemented*: in `kernel/src/process/scheduler_algorithm.c` the other branches
-are deliberately left as `/*...*/` student exercises, and each one falls back to
-`__scheduler_rr()` until it is completed. Read the sections below as "the algorithm you are
-being asked to implement", not "what the kernel does today". See [[Scheduling]].
+are deliberately left as `/*...*/` student exercises. Selecting one of them **intentionally
+causes the build to fail** at those placeholders until the missing implementation is completed.
+Read the sections below as "the algorithm you are being asked to implement", not "what the
+kernel does today". See [[Scheduling]].
 
 **1. Round-Robin (RR)** - Default, and the only complete implementation
 
