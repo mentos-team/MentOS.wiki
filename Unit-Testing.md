@@ -120,22 +120,23 @@ declarations in `runner.c` documents the same five steps.
 
 ### Step 4: Build and Run
 
-```bash
-cd build
-cmake ..
-make
-make qemu             # Kernel will run tests during boot
-```
-
-Registered suites are executed near the end of kernel initialization. Output appears in the
-kernel log with the `[TUNIT ]` prefix.
-
-To enable/disable tests at build time (they are **OFF** by default — see `kernel/CMakeLists.txt`):
+The kernel tests are **OFF** by default and need a build of their own, because the build that
+runs them boots differently from the one that gives you a shell. Keep it in a separate
+directory so you do not have to reconfigure back and forth:
 
 ```bash
-cmake .. -DENABLE_KERNEL_TESTS=ON   # Enable tests
-cmake .. -DENABLE_KERNEL_TESTS=OFF  # Disable tests (faster boot)
+cmake -S . -B build-kt -DCMAKE_BUILD_TYPE=Debug -DENABLE_KERNEL_TESTS=ON
+make -C build-kt qemu-kernel-test
 ```
+
+`qemu-kernel-test` boots an ISO whose GRUB entry passes `kerneltests` on the kernel command
+line. The suites run at the end of `kmain()` and then the guest ends the run itself instead of
+creating an init process, so an unattended run finishes on its own rather than sitting at a
+login prompt. Output appears on the serial log with the `[TUNIT ]` prefix, and the wrapper
+prints the lines back to you.
+
+A run that does **not** end is a hung guest, not a slow one — the wrapper applies a timeout and
+reports that case separately.
 
 ---
 
@@ -482,20 +483,51 @@ TEST(gdt_bounds_verification)
 
 ## When Tests Run
 
-Tests execute automatically during kernel boot in `kmain()`:
+Tests execute during kernel boot in `kmain()`, after every subsystem is up but before the first
+userspace process exists, so they can inspect a fully initialized kernel with no user process in
+the way:
 
 ```text
 1. Kernel initialization complete (FPU and signals are the last subsystems)
 2. kmain() calls kernel_run_tests(), guarded by #ifdef ENABLE_KERNEL_TESTS
 3. Each registered aggregator in test_functions[] is called in order
 4. Results printed to kernel log with the [TUNIT ] prefix
-5. If all pass: kmain() continues and jumps into the init process
-6. If any assertion fails: kernel_panic("Test failure") — the boot stops there
+5. If any assertion fails: kernel_panic("Test failure") — the boot stops there
+6. What happens next depends on the boot mode (below)
 ```
 
-Note the placement: tests run **after** every subsystem is up but **before** the first userspace
-process starts, so they can inspect a fully initialized kernel without any user process
-existing yet.
+### The boot mode decides how the run ends
+
+The kernel reads its mode from the GRUB command line, and the three modes end differently:
+
+| Mode | Command line | After the tests |
+|---|---|---|
+| normal | *(none)* | creates `/bin/init`, you get a login prompt |
+| userspace tests | `runtests` | creates `/bin/runtests`, which runs the userspace suite |
+| kernel tests | `kerneltests` | signals QEMU and the run ends — no init process at all |
+
+`qemu-kernel-test` uses the third. That is what makes it usable unattended: the guest decides
+the run is over and says so, rather than leaving a machine running with nothing left to do.
+
+### Reading the result
+
+The guest reports through QEMU's `isa-debug-exit` device, which turns a guest value into a host
+exit status. `scripts/run-qemu-kernel-test` translates them for you, but they are worth knowing
+if you ever run QEMU by hand:
+
+| Host exit | Meaning |
+|---|---|
+| 33 | the suites finished and nothing panicked |
+| 35 | `kernel_panic` — which is how a failed `ASSERT` reports itself |
+| 124 | the timeout fired: the guest is hung |
+
+**Do not read a zero exit status as a pass.** That is not a hypothetical: `make qemu-test` used
+to return 0 even when the kernel had panicked, because a panic shuts QEMU down cleanly, and CI
+was green for weeks while a test was crashing the kernel. The wrappers now re-validate the logs
+themselves, but the habit is worth keeping — check the log, not only the status.
+
+`docs/maintainer/testing-and-ci.md` in the repository carries the full exit-code table and the
+exact commands for checking a run.
 
 ---
 
@@ -508,12 +540,13 @@ kernel/
 │   └── test_utils.h        # TEST_SECTION_*, ASSERT_MSG, comparison helpers
 ├── src/tests/
 │   ├── runner.c            # Explicit test registry + kernel_run_tests()
-│   └── unit/               # 15 suites:
+│   └── unit/               # one file per suite; `ls` it for the current set
 │       ├── test_gdt.c              test_idt.c            test_isr.c
 │       ├── test_paging.c           test_scheduler.c      test_vmem.c
 │       ├── test_zone_allocator.c   test_slab.c           test_buddy.c
 │       ├── test_mm.c               test_page.c           test_dma.c
-│       └── test_memory_adversarial.c  test_fpu.c         test_vfs.c
+│       ├── test_memory_adversarial.c  test_fpu.c         test_vfs.c
+│       └── test_video.c
 ```
 
 ---
@@ -524,13 +557,15 @@ The second suite lives in `userspace/tests/` and is completely separate from the
 Each test is an ordinary MentOS program, built exactly like anything in `userspace/bin/` and
 installed into `filesystem/bin/tests/`.
 
-**Counts, and where they come from:**
+**Two lists, and they do not hold the same thing:**
 
-- `TEST_LIST` in `userspace/tests/CMakeLists.txt` currently builds **46** test executables.
-- `all_tests[]` in `userspace/bin/runtests.c` currently *runs* **45** of them — `t_big_write` is
-  commented out of the run list while still being built.
+- `TEST_LIST` in `userspace/tests/CMakeLists.txt` decides what gets **built**.
+- `all_tests[]` in `userspace/bin/runtests.c` decides what gets **run**.
 
-Both lists are the authoritative source; prefer citing them over any number written here.
+The second is shorter: a few tests are built but commented out of the run list. Count them from
+the files rather than trusting a number written here — any number on this page is wrong the
+week after it is typed, and a stale count is worse than none, because it makes a suite look
+complete when a test has quietly stopped running.
 
 ### How the tests are launched
 
@@ -563,6 +598,10 @@ logs in the build directory:
 When a test fails, read `test.log` first to see *which* test, then `serial.log` for the kernel
 side of the story.
 
+This target is the **userspace** suite and does not run the kernel one: that is a separate
+build and a separate target, `qemu-kernel-test`, described above. A green `qemu-test` says
+nothing about the kernel suites, and the reverse holds too.
+
 ### Adding a userspace test
 
 1. Write `userspace/tests/t_myfeature.c` as a normal program returning 0 on success.
@@ -580,7 +619,7 @@ and pass on:
 - `.github/workflows/compiler-compatibility.yml` — a build-only matrix across
   **GCC 12, 13, 14 and Clang 17, 18, 19**.
 - `.github/workflows/macos.yml` and `macos-compatibility.yml` — build with the Homebrew
-  `i686-elf-gcc` cross toolchain via `tools/toolchain-i686-elf.cmake`.
+  `i686-elf-gcc` cross toolchain via `cmake/toolchain-i686-elf.cmake`.
 
 ## See Also
 

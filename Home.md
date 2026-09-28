@@ -26,6 +26,20 @@ MentOS (Mentoring Operating System) is an open-source educational operating syst
 - **[[File Systems]]** - EXT2 and VFS implementation
 - **[[IPC]]** - Inter-process communication mechanisms
 
+## 🔧 Changing a Subsystem
+
+This wiki introduces the system. Once you are about to modify one, the reference is
+[`docs/maintainer/`](https://github.com/mentos-team/MentOS/tree/develop/docs/maintainer) in the
+repository itself, which is kept next to the code so that the two move together:
+
+- [Maintainer knowledge base](https://github.com/mentos-team/MentOS/blob/develop/docs/maintainer/README.md) — index, subsystem map, and the invariants each one relies on
+- [Testing and CI](https://github.com/mentos-team/MentOS/blob/develop/docs/maintainer/testing-and-ci.md) — how both suites run, and how to tell a real pass from a green exit code
+- [Security model](https://github.com/mentos-team/MentOS/blob/develop/docs/maintainer/security-model.md) — the kernel/user boundary and what is trusted where
+- [Debugging playbook](https://github.com/mentos-team/MentOS/blob/develop/docs/maintainer/debugging-playbook.md) — reproducing a failure that only happens in the guest
+
+Open bugs live in [the issue tracker](https://github.com/mentos-team/MentOS/issues) and nowhere
+else.
+
 ## 🎯 What is MentOS?
 
 MentOS is an educational operating system that aims to:

@@ -28,7 +28,7 @@ the host's own libc is not involved, use the provided toolchain file:
 cd MentOS
 mkdir build
 cd build
-cmake .. -DCMAKE_TOOLCHAIN_FILE=../tools/toolchain-i686-elf.cmake
+cmake .. -DCMAKE_TOOLCHAIN_FILE=../cmake/toolchain-i686-elf.cmake
 make
 ```
 
@@ -41,7 +41,7 @@ host's `libc`, the result will not boot, and the failure shows up as a triple fa
 a helpful error.
 
 A **freestanding** toolchain targeting `i686-elf` has no host OS baked in, which is exactly what
-you want. `tools/toolchain-i686-elf.cmake` sets:
+you want. `cmake/toolchain-i686-elf.cmake` sets:
 
 ```cmake
 set(CMAKE_SYSTEM_NAME Generic)          # "no operating system"

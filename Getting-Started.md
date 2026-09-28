@@ -17,7 +17,7 @@ Install the required development tools and QEMU:
 
 ```bash
 sudo apt-get update && sudo apt-get upgrade -y
-sudo apt-get install -y git build-essential nasm make cmake cmake-curses-gui e2fsprogs gcc-multilib
+sudo apt-get install -y git build-essential nasm make cmake cmake-curses-gui e2fsprogs
 sudo apt-get install -y qemu-system-x86 mtools xorriso
 sudo apt-get install -y gdb cgdb
 ```
@@ -28,12 +28,21 @@ What each of the less obvious ones is for:
 |---|---|
 | `nasm` | assembles `boot.S` and `crt0.S` (they are NASM syntax, not GAS) |
 | `e2fsprogs` | provides `mke2fs`, which builds `rootfs.img`; also `debugfs` for inspecting it |
-| `gcc-multilib` | lets a 64-bit host GCC emit the 32-bit code MentOS needs |
 | `qemu-system-x86` | provides the `qemu-system-i386` binary the build invokes |
 | `mtools`, `xorriso` | needed by `grub-mkrescue` for the GRUB/ISO boot targets and `make qemu-test` |
 | `cmake-curses-gui` | provides `ccmake`, the interactive option browser |
 
 **Note**: On some distributions, QEMU is exposed as `qemu-system-i386` (installed by `qemu-system-x86`).
+
+**You do not need `gcc-multilib`.** The build is freestanding: everything links against the C
+library in `lib/` and against `-nostdlib`, never against the host's glibc. A 64-bit GCC can
+already emit the 32-bit code MentOS needs; what `gcc-multilib` adds is the 32-bit *hosted*
+runtime, which nothing here uses.
+
+This is worth stating because of how it fails when you check by hand. Compiling a scratch
+`hello.c` with `gcc -m32` errors with a missing `crti.o` or `Scrt1.o`, which looks exactly like
+a missing dependency and has convinced more than one newcomer that they were blocked. Build the
+project instead — that is the only test that means anything here.
 
 **Compiler versions.** The CI is the practical compatibility reference: MentOS is built there
 with **GCC 12, 13, 14** and **Clang 17, 18, 19**
@@ -43,7 +52,7 @@ untested.
 
 ### ARM Systems (Ubuntu ARM / Apple Silicon)
 
-For ARM-based Linux, you need `i686-elf-gcc` (bare-metal cross-compiler). This is required because `tools/toolchain-i686-elf.cmake` specifically expects it.
+For ARM-based Linux, you need `i686-elf-gcc` (bare-metal cross-compiler). This is required because `cmake/toolchain-i686-elf.cmake` specifically expects it.
 
 **Option 1: Check your distribution's package manager** (easiest if available):
 
@@ -85,11 +94,11 @@ When building MentOS on macOS, always use the provided toolchain file:
 ```bash
 cd MentOS
 mkdir build && cd build
-cmake .. -DCMAKE_TOOLCHAIN_FILE=../tools/toolchain-i686-elf.cmake
+cmake .. -DCMAKE_TOOLCHAIN_FILE=../cmake/toolchain-i686-elf.cmake
 make
 ```
 
-The toolchain file (`tools/toolchain-i686-elf.cmake`) configures CMake to use the `i686-elf-gcc` cross-compiler with the correct bare-metal compilation flags.
+The toolchain file (`cmake/toolchain-i686-elf.cmake`) configures CMake to use the `i686-elf-gcc` cross-compiler with the correct bare-metal compilation flags.
 
 ## Verify Installation
 
@@ -166,7 +175,7 @@ If it's too old, install from the official CMake website or use a PPA.
 If you're on ARM and get compilation errors:
 
 1. Verify the cross-compiler is installed: `i686-elf-gcc --version`
-2. Ensure you're using the toolchain file: `cmake .. -DCMAKE_TOOLCHAIN_FILE=../tools/toolchain-i686-elf.cmake`
+2. Ensure you're using the toolchain file: `cmake .. -DCMAKE_TOOLCHAIN_FILE=../cmake/toolchain-i686-elf.cmake`
 3. Do NOT use manual `-DCMAKE_C_COMPILER` flags - the toolchain file handles this
 
 ---
