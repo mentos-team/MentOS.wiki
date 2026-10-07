@@ -101,16 +101,27 @@ from the queue and wakes the task, but must not free the entry while the sleepin
 to execute `finish_wait()`. Heap-owned legacy entries have a separate ownership contract and must
 not be mixed with continuation waiters.
 
-The safe pattern is:
+The safe pattern is to publish the entry again after every wakeup. MentOS removes a waiter
+when it wakes it, so a spurious wakeup (or a wakeup for another state transition) must not
+fall through to a second `schedule()` with an entry that is no longer queued:
 
 ```c
 wait_queue_entry_t wait_entry;
-prepare_to_wait(&queue, &wait_entry, TASK_INTERRUPTIBLE);
-while (!condition) {
+for (;;) {
+    prepare_to_wait(&queue, &wait_entry, TASK_INTERRUPTIBLE);
+    if (condition) {
+        break;
+    }
     schedule();
+    finish_wait(&queue, &wait_entry);
 }
 finish_wait(&queue, &wait_entry);
 ```
+
+The condition must be checked again after every wakeup; a wakeup is only a notification,
+not a guarantee that this waiter now owns the resource. Subsystems should also protect the
+condition check and queue publication with the lock appropriate to their state, so a producer
+cannot change the state between the check and `prepare_to_wait()`.
 
 For pipes, wakeups also account for endpoint closure: a last reader wakes blocked writers and a
 last writer wakes blocked readers so that EOF or `EPIPE` can be observed.

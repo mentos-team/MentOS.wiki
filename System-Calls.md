@@ -7,10 +7,11 @@ System calls are the **only way** userspace programs can request services from t
 **Why do we need them?**
 
 - User programs cannot directly access hardware, memory management, or privileged CPU instructions
-- The kernel must validate all requests to maintain security and stability
+- The kernel validates user-controlled pointers, lengths, and flags at the syscall boundary;
+  opaque arguments are validated by the subsystem that interprets them
 - System calls provide a stable API that programs can rely on
 
-MentOS registers **77** system-call handlers (count them in `syscall_init()`,
+MentOS registers **80** system-call handlers (count them in `syscall_init()`,
 `kernel/src/system/syscall.c` — that function is the authoritative list) across these
 categories:
 
@@ -749,7 +750,10 @@ Kernel says: Hello from kernel!
    and must be unique. Only bump `SYSCALL_NUMBER` if your number is at or above it.
 2. **Registration:** a number is not enough — `syscall_init()` must assign
    `sys_call_table[__NR_yours]`, otherwise the slot stays `NULL`.
-3. **Kernel Function:** must validate all parameters (userspace can pass garbage!).
+3. **Kernel Function:** must validate every user-controlled parameter (userspace can pass
+   garbage!). Pointer direction matters: readable input buffers, writable output buffers,
+   bounded strings, and address-valued arguments need different checks. Opaque `ioctl`/`fcntl`
+   payloads remain the responsibility of their handler.
 4. **Return Values:** positive/zero = success, negative = **negated errno** (`-EINVAL`, not
    `EINVAL`); `__syscall_return` in the wrapper converts that to `-1` plus `errno`.
 5. **Memory Safety:** MentOS has **no** `copy_from_user()` / `copy_to_user()` helpers. Check

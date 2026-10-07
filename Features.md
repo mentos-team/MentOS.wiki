@@ -31,7 +31,7 @@ When a marker is not `[x]`, the entry says why.
 - [x] Signals (POSIX-like signal handling)
 - [x] Timers and RTC (Real-Time Clock driver)
 - [x] Wait queues (process synchronization)
-- [x] System calls (INT 0x80 interface) — 77 handlers registered in `syscall_init()`
+- [x] System calls (INT 0x80 interface) — 80 handlers registered in `syscall_init()`
 - [ ] Multi-core support (SMP)
 - [ ] Thread support (POSIX threads) — **not implemented.** `__NR_clone` has a number and the
   syscall dispatcher special-cases it, but no `sys_clone` handler is registered or written.
