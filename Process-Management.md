@@ -1,5 +1,9 @@
 A guided, code-backed overview of process management in MentOS.
 
+Program replacement is covered in detail by [[Execve and ELF]]. Signal state and
+delivery are described in [[Signals]], while blocking and resuming a syscall are
+covered by [[Kernel Context Switching]].
+
 ## What is a process in MentOS?
 
 A process is the unit of execution in MentOS. It owns:
@@ -12,7 +16,7 @@ A process is the unit of execution in MentOS. It owns:
 - Scheduling metadata (`sched_entity`)
 - Signal state (handlers, blocked mask, pending set) and timers
 
-From user space, you interact with processes mainly through the POSIX-style APIs in `unistd.h` and `sys/wait.h`.
+From user space, you interact with processes mainly through the POSIX-style APIs in `unistd.h` and `lib/inc/sys/wait.h`.
 
 ### Process vs program vs thread
 
@@ -223,7 +227,7 @@ The distinction matters when reading `waitpid()`, pipes, keyboard input, and `na
 
 Processes can receive POSIX-like signals. When a process exits, the kernel sends `SIGCHLD` to the parent.
 
-User-side APIs are defined in `<signal.h>` and `<sys/wait.h>` (for exit status macros). See [[IPC]] and [[System Calls]] for details.
+User-side APIs are defined in `<signal.h>` and `<sys/wait.h>` (implemented by `lib/inc/sys/wait.h`, for exit status macros). See [[IPC]] and [[System Calls]] for details.
 
 ## Teaching examples
 

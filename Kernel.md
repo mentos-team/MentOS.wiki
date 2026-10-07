@@ -1,5 +1,9 @@
 This page teaches you how the MentOS kernel works - the **brain of the operating system**.
 
+Use the focused pages [[Memory Management]], [[Interrupts and Devices]],
+[[Video and Console]], and [[VFS and FD Lifetime]] when you need
+the invariants of a specific subsystem.
+
 **Important:** All code examples and implementation details are from the actual MentOS kernel source code. You can explore these files in `kernel/` directory of the MentOS repository.
 
 ## What is a Kernel?
@@ -538,12 +542,16 @@ void idt_install_handler(uint8_t num, void (*handler)(pt_regs_t *)) {
 
 ### Example: Keyboard Driver
 
+The following is teaching pseudocode, not a copy of the current driver API. The
+current implementation is in `kernel/src/drivers/keyboard/keyboard.c` and is
+registered through the repository's IRQ/ISR setup.
+
 ```c
-// kernel/src/drivers/keyboard.c
+// schematic: see kernel/src/drivers/keyboard/keyboard.c
 
 void keyboard_init(void) {
     // Install interrupt handler for IRQ 1
-    install_interrupt_handler(IRQ_KEYBOARD, keyboard_handler);
+    isr_install_handler(IRQ_KEYBOARD, keyboard_handler, "keyboard_handler");
     enable_irq(IRQ_KEYBOARD);
 }
 
@@ -561,10 +569,13 @@ void keyboard_handler(pt_regs_t *regs) {
 
 ### Example: Disk Driver (ATA)
 
-```c
-// kernel/src/drivers/ata.c
+This is also schematic; consult `kernel/src/drivers/ata.c` for the actual
+controller API and interrupt flow.
 
-void ata_read_sector(uint32_t lba, void *buffer) {
+```c
+// schematic: see kernel/src/drivers/ata.c
+
+void ata_read_sector(uint32_t lba, void *buffer) { /* illustrative pseudocode */
     // Send LBA (Logical Block Address) to disk
     outb(ATA_PORT_LBA_LOW, lba & 0xFF);
     outb(ATA_PORT_LBA_MID, (lba >> 8) & 0xFF);
@@ -769,10 +780,10 @@ kernel/
 │   │   └── slab.c         # Object allocator
 │   ├── fs/                # File systems
 │   │   ├── vfs.c          # Virtual File System
-│   │   ├── ext2.c         # EXT2 filesystem
+│   │   ├── ext2/          # EXT2 filesystem modules
 │   │   └── namei.c        # Path resolution
 │   ├── drivers/           # Device drivers
-│   │   ├── keyboard.c     # Keyboard driver
+│   │   ├── keyboard/      # Keyboard driver and keymaps
 │   │   ├── ata.c          # Disk driver
 │   │   └── video.c        # VGA text mode
 │   ├── system/            # System calls
@@ -864,7 +875,7 @@ Located in `kernel/inc/io/` and `kernel/src/io/`
 
 Located in `kernel/inc/system/` and `kernel/src/system/`
 
-`syscall_init()` in `kernel/src/system/syscall.c` currently registers **77** handlers, across
+`syscall_init()` in `kernel/src/system/syscall.c` currently registers **80** handlers, across
 these categories (the authoritative list is that function itself):
 
 - **Process Management** - fork, exec, exit, wait, getpid, setpgid, signals

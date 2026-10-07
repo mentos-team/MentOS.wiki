@@ -1,5 +1,8 @@
 This page teaches you how system calls work and how to use and implement them in MentOS.
 
+The detailed trust-boundary rules are collected in [[Syscall Boundaries and Security]].
+`execve()` has its own pipeline documentation in [[Execve and ELF]].
+
 ## What are System Calls?
 
 System calls are the **only way** userspace programs can request services from the kernel. They provide a controlled interface between user mode (ring 3) and kernel mode (ring 0).
@@ -565,7 +568,7 @@ from 388 to 398.
 
 > **`SYSCALL_NUMBER` is a table bound, not a count.** It is the size of `sys_call_table[]`, and
 > the dispatcher rejects anything `>=` it with `-ENOSYS`. Today it is **399** — that does *not*
-> mean MentOS implements 399 system calls. `syscall_init()` currently registers **77** handlers.
+> mean MentOS implements 399 system calls. `syscall_init()` currently registers **80** handlers.
 > Three different things are involved, and confusing them is the single most common mistake on
 > this page:
 >

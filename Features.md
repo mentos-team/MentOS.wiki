@@ -24,8 +24,9 @@ When a marker is not `[x]`, the entry says why.
   the page-table `user` bit clear. *(limited: within a process there is no text/data protection —
   see "ELF segment permissions" below)*
 - [x] Process management (fork, exec, exit, wait)
-  - *(limited)* `execve()` tears down the old address space before the new image is known to
-    load; a failure after that point cannot restore the caller. See [[Process Management]].
+  - *(limited)* `execve()` supports bounded argv/envp and builds a candidate address space
+    before committing it; ELF/script coverage is intentionally narrower than Linux. See
+    [[Process Management]] and [[Execve and ELF]].
 - [x] Scheduler — but see **Advanced Scheduling** below: only Round-Robin is implemented
 - [x] Interrupts and exceptions (IDT, ISR handlers)
 - [x] Signals (POSIX-like signal handling)
@@ -78,8 +79,7 @@ When a marker is not `[x]`, the entry says why.
 - [x] RTC drivers (Real-Time Clock)
 - [x] Keyboard drivers — layouts are selected through `keymap_type` in
   `kernel/src/drivers/keyboard/keymap.c` (the default is `KEYMAP_IT`)
-- [x] Video drivers (text mode)
-- [ ] VGA drivers (graphics mode)
+- [x] Video drivers (text and framebuffer backends; see [[Video and Console]])
 - [ ] AHCI drivers (SATA)
 - [ ] USB drivers (USB 2.0/3.0)
 - [ ] Network drivers (Ethernet)

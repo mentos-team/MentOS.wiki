@@ -24,7 +24,14 @@ MentOS (Mentoring Operating System) is an open-source educational operating syst
 - **[[Scheduling]]** - CPU scheduling algorithms
 - **[[Kernel Context Switching]]** - Trap frames, blocking syscalls, and resumable continuations
 - **[[System Calls]]** - Adding and using system calls
+- **[[Syscall Boundaries and Security]]** - User pointers, buffers, and trust boundaries
 - **[[File Systems]]** - EXT2 and VFS implementation
+- **[[VFS and FD Lifetime]]** - `fd_list`, references, `dup`, `fork`, and close
+- **[[Execve and ELF]]** - Loading programs and building the user stack
+- **[[Signals]]** - Pending signals, masks, handlers, and `sigreturn`
+- **[[Memory Management]]** - Paging, VMAs, buddy, slab, and kernel stacks
+- **[[Interrupts and Devices]]** - IRQs, timers, device wakeups, and blocking I/O
+- **[[Video and Console]]** - Console abstraction and video backends
 - **[[IPC]]** - Inter-process communication mechanisms
 
 ## 🔧 Changing a Subsystem
@@ -122,10 +129,15 @@ Choose a path based on your interests and experience level:
 - **How processes work** → [[Kernel]] (Process Management section)
 - **How a blocked syscall resumes** → [[Kernel Context Switching]]
 - **How memory is managed** → [[Kernel]] (Memory Management section)
+- **How memory ownership works** → [[Memory Management]]
 - **How files are stored** → [[File Systems]]
+- **How descriptors are closed** → [[VFS and FD Lifetime]]
 - **How programs run** → [[Userspace Programs]]
+- **How `execve()` loads a program** → [[Execve and ELF]]
 - **How processes talk** → [[IPC]]
+- **How signals are delivered** → [[Signals]]
 - **How programs communicate with kernel** → [[System Calls]]
+- **How user pointers are checked** → [[Syscall Boundaries and Security]]
 - **How the OS starts** → [[Bootloader]]
 - **How to write a program** → [[Userspace Programs]] → [[Development Guide]]
 - **How to test my kernel changes** → [[Unit Testing]]

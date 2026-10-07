@@ -1,5 +1,9 @@
 This page teaches you how MentOS manages files and directories on disk.
 
+For descriptor ownership, reference counts, `dup()`/`fork()` and close/reap
+semantics, see [[VFS and FD Lifetime]]. For user-pointer rules at
+the syscall boundary, see [[Syscall Boundaries and Security]].
+
 **Important:** All code references point to the actual MentOS source code. Explore these files in `kernel/src/fs/` and `kernel/inc/fs/` to understand how MentOS implements file systems.
 
 ## The Problem: How Do We Store Files?
@@ -210,7 +214,8 @@ ssize_t n = read(3, buf, 10);  // Read 10 bytes from fd #3
 
 EXT2 is a specific **filesystem implementation**. It says: "Here's HOW I organize data on this disk."
 
-**Implementation:** `kernel/src/fs/ext2.c`
+**Implementation:** `kernel/src/fs/ext2/` (split into allocation, block mapping,
+directory, file, I/O and name-resolution modules)
 
 In MentOS the root image is created with a **4 KiB block size**, so where the diagrams below say
 "block", read 4096 bytes.
@@ -825,7 +830,7 @@ int main() {
 **Steps:**
 
 1. Examine EXT2 superblock and group descriptors
-2. Look at `kernel/src/fs/ext2.c` implementation
+2. Look at the modules under `kernel/src/fs/ext2/`
 3. Write program to:
    - Read superblock
    - Enumerate block groups
@@ -845,7 +850,7 @@ int main() {
 ## Key Files to Explore
 
 - `kernel/src/fs/vfs.c` - VFS core operations
-- `kernel/src/fs/ext2.c` - EXT2 filesystem implementation
+- `kernel/src/fs/ext2/` - EXT2 filesystem implementation
 - `kernel/src/fs/namei.c` - Path name resolution
 - `kernel/src/fs/procfs.c` - Virtual procfs
 - `kernel/src/fs/pipe.c` - Pipes for IPC

@@ -223,7 +223,7 @@ filesystem/          # → filesystem/ (root filesystem template)
 
 **Filesystem backend:**
 
-- **Built-on:** EXT2 filesystem (see `kernel/src/fs/ext2.c`)
+- **Built-on:** EXT2 filesystem (see `kernel/src/fs/ext2/`)
 - **VFS layer:** `kernel/src/fs/vfs.c` - Virtual File System abstraction
 - **Drivers:** `kernel/src/fs/` - Contains ext2, procfs, pipe drivers
 
