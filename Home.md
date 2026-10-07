@@ -22,6 +22,7 @@ MentOS (Mentoring Operating System) is an open-source educational operating syst
 - **[[Unit Testing]]** - Writing kernel unit tests safely
 - **[[Process Management]]** - Processes, `fork()`, `execve()`, task state
 - **[[Scheduling]]** - CPU scheduling algorithms
+- **[[Kernel Context Switching]]** - Trap frames, blocking syscalls, and resumable continuations
 - **[[System Calls]]** - Adding and using system calls
 - **[[File Systems]]** - EXT2 and VFS implementation
 - **[[IPC]]** - Inter-process communication mechanisms
@@ -119,6 +120,7 @@ Choose a path based on your interests and experience level:
 **I want to understand...**
 
 - **How processes work** → [[Kernel]] (Process Management section)
+- **How a blocked syscall resumes** → [[Kernel Context Switching]]
 - **How memory is managed** → [[Kernel]] (Memory Management section)
 - **How files are stored** → [[File Systems]]
 - **How programs run** → [[Userspace Programs]]

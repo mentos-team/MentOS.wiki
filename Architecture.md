@@ -582,9 +582,11 @@ Steps 2 and 3 are separate ideas and are worth keeping separate in your head: sw
 scheduling algorithm changes step 2 only. See [[Scheduling]].
 
 Also note that the timer tick is not the *only* place this happens. In MentOS,
-`scheduler_run()` is called at the end of the timer IRQ handler, at the end of the `int 0x80`
-syscall handler, from the generic exception path, from the page-fault handler, and from signal
-delivery — so a reschedule can also happen when a process blocks in a system call.
+`scheduler_reschedule_from_trap()` is called at the end of the timer IRQ handler, at the end of the
+`int 0x80` syscall handler, from the generic exception path, from the page-fault handler, and from
+signal delivery. A blocking syscall additionally calls `schedule()` and resumes its own kernel call
+chain on its private kernel stack; it does not poll from userspace. See
+[[Kernel Context Switching]].
 
 ### 4. System Calls
 

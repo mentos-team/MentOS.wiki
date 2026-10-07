@@ -66,6 +66,22 @@ Practical rules:
 - If a kernel address looks like `0x001xxxxx` rather than `0xC0…`, you are still in the
   bootstrap, not the kernel.
 - `info registers cr3` tells you which page directory is active; a change means a context switch
+
+For a blocked syscall, also inspect the task's continuation state:
+
+- `p/x current->thread.kernel_esp` — non-zero while a live kernel continuation is saved;
+- `p/x current->kernel_stack_top` and `p/x current->kernel_stack_size` — bounds of its private
+  kernel stack;
+- `p current->thread.context_kind` — distinguishes userspace context, first return, and kernel
+  continuation;
+- break on `schedule`, `switch_to`, and `scheduler_reschedule_from_trap` to see whether the switch
+  is voluntary or at a trap boundary;
+- `p task_kernel_stack_watermark(current)` and `p task_kernel_stack_check(current)` help diagnose
+  stack exhaustion or canary corruption.
+
+The two scheduler entry points are intentionally different: a breakpoint on
+`scheduler_reschedule_from_trap` observes syscall/IRQ/exception boundaries, while a breakpoint on
+`schedule` observes a blocking kernel operation that will resume at its original call site.
   happened.
 
 ### Debugging Session

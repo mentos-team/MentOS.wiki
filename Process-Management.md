@@ -206,6 +206,19 @@ and AEDF branches in `kernel/src/process/scheduler_algorithm.c` are student exer
 one of them intentionally causes the build to fail at the exercise placeholders until the missing
 implementation is completed. See [[Scheduling]] for a full overview.
 
+### Blocking and resumable kernel execution
+
+The process state and the CPU context are related but not identical. A task in
+`TASK_INTERRUPTIBLE` or `TASK_UNINTERRUPTIBLE` is removed from the runnable set and placed on a wait
+queue. The blocking kernel operation calls `schedule()`, which saves its live continuation on the
+task's private kernel stack. When an IRQ or another task wakes it, `switch_to()` returns directly to
+the instruction after `schedule()`; the syscall re-checks its condition and eventually returns to
+userspace through the normal trap frame.
+
+This is different from the trap-boundary function `scheduler_reschedule_from_trap()`, which handles
+timer preemption, syscall exit, and exceptions by selecting a task and restoring its userspace frame.
+The distinction matters when reading `waitpid()`, pipes, keyboard input, and `nanosleep()`.
+
 ## Signals (process-level events)
 
 Processes can receive POSIX-like signals. When a process exits, the kernel sends `SIGCHLD` to the parent.
@@ -268,6 +281,8 @@ int main(void)
 - Process creation and exec: kernel/src/process/process.c
 - Scheduler and syscalls like `getpid`, `setpgid`, `waitpid`, `exit`: kernel/src/process/scheduler.c
 - Wait queues and sleep primitives: kernel/src/process/wait.c
+- Context-switch mechanism and continuation stacks: kernel/src/process/scheduler.c,
+  kernel/src/process/switch.S, kernel/inc/process/process.h
 
 ### Behaviors worth knowing
 

@@ -100,6 +100,15 @@ When a marker is not `[x]`, the entry says why.
 - [x] Signals *(limited)* — asynchronous notification with the usual POSIX names, but not full
   POSIX signal semantics; a signal carries a number, not a payload
 
+### Process execution and scheduling
+
+- [x] Preemptive Round-Robin scheduling (the default policy)
+- [x] Resumable kernel continuations for blocking syscalls — private per-task kernel stacks,
+  wait queues, and `schedule()`/`switch_to()`; see [[Kernel Context Switching]]
+- [x] Timer, pipe, waitpid, keyboard, and signal wakeup paths covered by focused regression tests
+- [~] Alternative scheduler policies — selectable scaffolds exist, but RR is the only complete
+  implementation in `scheduler_algorithm.c`
+
 ### Security
 
 - [x] User/group management (passwd, group, shadow)
@@ -198,9 +207,10 @@ around. See [[Scheduling]].
 
 ### Testing and Quality
 
-- [x] Userspace test suite — **46** test programs built from `userspace/tests/CMakeLists.txt`,
-  45 of which are run by `/bin/runtests`
-- [x] Kernel unit tests — **15** subsystem suites in `kernel/src/tests/unit/`, run during
+- [x] Userspace test suite — **89** test programs built from `userspace/tests/CMakeLists.txt`,
+  **87** of which are run by `/bin/runtests`; `t_big_write` and `t_nospace` are intentionally
+  omitted from the default run because they are slow or resource-heavy
+- [x] Kernel unit tests — **17** subsystem suites in `kernel/src/tests/unit/`, run during
   `kmain()` when built with `-DENABLE_KERNEL_TESTS=ON`. See [[Unit Testing]].
 - [x] CI/CD pipeline (GitHub Actions) — build matrix across GCC 12/13/14 and Clang 17/18/19 on
   Ubuntu, plus an `i686-elf` cross-toolchain build on macOS, plus an automated QEMU test run

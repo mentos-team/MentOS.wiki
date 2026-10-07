@@ -82,7 +82,7 @@ The **scheduler** decides who runs next:
 (`kernel/inc/hardware/timer.h`), so the tick handler runs roughly every 0.84 ms. Textbook
 examples usually quote 100 Hz / 10 ms; that is a common Unix figure, not MentOS's.
 
-Note also that the timer tick is not the only reschedule point. `scheduler_run()` is called
+Note also that the timer tick is not the only reschedule point. `scheduler_reschedule_from_trap()` is called
 from the timer IRQ handler, at the end of the `int 0x80` syscall handler, from the generic
 exception path, from the page-fault handler, and from signal delivery — so a process that
 blocks inside a system call yields the CPU immediately rather than waiting for the next tick.
@@ -102,6 +102,11 @@ typedef struct task_struct {
 
     // CPU/FPU state
     thread_struct_t thread;
+
+    // Private kernel stack used by blocked syscall continuations
+    void *kernel_stack;
+    uintptr_t kernel_stack_top;
+    size_t kernel_stack_size;
 
     // Memory
     mm_struct_t *mm;
@@ -123,7 +128,10 @@ typedef struct task_struct {
 
 **MentOS Implementation:** See `kernel/inc/process/process.h` for full definition and `kernel/src/process/` for task management code.
 
-**Real-world analogy:** Think of `task_struct` as a "snapshot" of a program. The kernel can freeze any program, save its snapshot, load another program's snapshot, and resume it - like saving your game progress!
+**Real-world analogy:** Think of `task_struct` as the scheduler's ownership record for a program.
+It contains both the userspace trap snapshot and, when the task is blocked inside the kernel, a
+private kernel stack whose saved continuation can resume the original syscall call chain. See
+[[Kernel Context Switching]].
 
 ### Scheduling Algorithms
 
@@ -727,7 +735,7 @@ void syscall_handler(pt_regs_t *f) {
         SystemCall5 fun = (SystemCall5)sys_call_table[f->eax];
         f->eax = fun(f->ebx, f->ecx, f->edx, f->esi, f->edi);
     }
-    scheduler_run(f);                        // a syscall is a reschedule point
+    scheduler_reschedule_from_trap(f);                        // a syscall is a reschedule point
 }
 ```
 
@@ -905,37 +913,19 @@ See **Kernel Initialization Sequence** above for the real order taken from
 
 ### Context Switching
 
-The scheduler performs context switching through:
+MentOS has two context boundaries. They share the same runqueue and scheduling policy, but they
+resume different kinds of state:
 
-1. **Store Context** - Save current process registers to task_struct
-2. **Select Next** - Choose next process based on scheduling algorithm
-3. **Restore Context** - Load new process registers from its task_struct
-4. **Switch CR3** - Load new page directory for memory mapping
+1. `scheduler_reschedule_from_trap(pt_regs_t *f)` runs at a syscall, IRQ, or exception boundary.
+   It publishes the interrupted userspace frame, selects a task, activates its page directory and
+   TSS `esp0`, and returns through the common `iret` path.
+2. `schedule(void)` is called by a blocking kernel operation after it has joined a wait queue. It
+   saves the live C call chain on the current task's private kernel stack and `switch_to()` later
+   returns directly after the original `schedule()` call.
 
-```c
-void scheduler_store_context(pt_regs_t *f, task_struct *process) {
-    // Save CPU state from interrupt frame to task
-    process->thread.esp0 = f->esp;
-    process->thread.ss0 = f->ss;
-    // ... save other registers
-}
-
-void scheduler_run(pt_regs_t *f) {
-    // Store current process context
-    scheduler_store_context(f, current);
-    
-    // Select next process
-    current = select_next_process();
-    
-    // Switch memory context
-    paging_switch_page_directory(current->mm->pgdir);
-    
-    // Restore registers from interrupt frame
-    f->esp = current->thread.esp0;
-    f->eip = current->thread.eip;
-    // ... restore other registers
-}
-```
+The second path is what makes blocking pipe I/O, `waitpid()`, keyboard input, and `nanosleep()`
+resumable kernel operations rather than userspace polling loops. See
+[[Kernel Context Switching]] for the full lifecycle and ownership rules.
 
 ### Exception Handling
 
@@ -976,7 +966,7 @@ void page_fault_handler(pt_regs_t *f) {
     // 2. A user-mode fault we cannot resolve: kill the offending process.
     if (task && (f->err_code & ERR_USER)) {
         sys_kill(task->pid, SIGSEGV);
-        scheduler_run(f);
+        scheduler_reschedule_from_trap(f);
         return;
     }
 

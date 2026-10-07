@@ -267,7 +267,7 @@ make qemu-test
 This boots MentOS with `/bin/runtests` as the first process instead of `/bin/init`, which:
 
 1. Forks and execs each test named in `all_tests[]` in `userspace/bin/runtests.c`
-   (45 of the 46 built tests; `t_big_write` is currently commented out of the run list)
+   (87 of the 89 built tests; `t_big_write` and `t_nospace` are intentionally commented out)
 2. Writes a TAP-style report to COM2 → `build/test.log`
 3. Signals completion through QEMU's `isa-debug-exit` device so the harness gets an exit status
 

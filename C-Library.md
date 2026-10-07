@@ -14,7 +14,7 @@ This page teaches you about the C Library - the bridge between your programs and
 **Key insight:** libc is NOT part of the kernel. It's a **separate library** that every userspace program is linked with.
 
 **How complete is it?** MentOS ships a substantial, project-provided C library: enough to build
-and run the 39 programs in `userspace/bin/` and the 46 test programs in `userspace/tests/`. It
+and run the 39 programs in `userspace/bin/` and the 89 test programs in `userspace/tests/`. It
 is **not** a conformant implementation of ISO C or POSIX, and this page should not be read as an
 API guarantee. Concretely, things you would find in a hosted libc and will *not* find here
 include `FILE *` streams (MentOS stdio works on integer file descriptors), locales, wide

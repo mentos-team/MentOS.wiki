@@ -142,7 +142,7 @@ void syscall_handler(pt_regs_t *f)
         f->eax = fun(args[0], args[1], args[2], args[3], args[4]);
     }
 
-    scheduler_run(f);                  // every syscall is a reschedule point
+    scheduler_reschedule_from_trap(f);                  // trap-boundary reschedule
     unswitch_fpu();
 }
 
@@ -171,6 +171,11 @@ ssize_t sys_write(int fd, const void *buf, size_t nbytes)
     return written;
 }
 ```
+
+`scheduler_reschedule_from_trap()` runs after the syscall returns to the common trap boundary. A
+syscall that must block (for example `read()` on an empty pipe or `waitpid()` without `WNOHANG`)
+does not return to userspace to poll: its kernel implementation queues the task, calls `schedule()`,
+and continues at the original call site when woken. See [[Kernel Context Switching]].
 
 ## Your First System Call
 

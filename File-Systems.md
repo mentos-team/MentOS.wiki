@@ -367,8 +367,13 @@ Examples of procfs entries in MentOS:
 
 1. Kernel sees: "This is a procfs file"
 2. procfs routes the read to the proc-running callbacks
-3. `__procr_do_stat()` formats the process data
+3. `__procr_do_stat_bounded()` formats the process data with one bounded `snprintf`
 4. User reads the formatted stat line
+
+The per-process records are generated into a bounded `2 * BUFSIZ` kernel buffer. Reads honor both
+the caller's `nbyte` and the current file offset; an offset at or beyond the record length returns
+EOF rather than underflowing an unsigned length calculation. `/proc/feedback` uses a separate
+callback and is tracked independently in issue [#454](https://github.com/mentos-team/MentOS/issues/454).
 
 **Why?** Provides Unix-style interface to kernel data without storing anything on disk!
 
@@ -432,6 +437,26 @@ That duality is not an accident of MentOS; it is the Unix "everything is a file"
 > creation path was found: `mkfifo()` is not provided, and `sys_mknod` is not among the handlers
 > registered by `syscall_init()`. Treat anonymous `pipe()` as the supported mechanism, and named
 > pipes as unfinished.
+
+#### Blocking semantics and capacity
+
+The current anonymous pipe is a five-buffer ring: `PIPE_BUFFER_SIZE` is 64 bytes and
+`PIPE_NUM_BUFFERS` is 5, for a nominal **320-byte** capacity (`kernel/inc/fs/pipe.h`). MentOS does
+not currently publish a `PIPE_BUF` atomic-write guarantee, so do not document one or build a
+protocol that depends on it.
+
+- A blocking read with no data joins `read_wait`, releases the pipe mutex, and calls `schedule()`.
+  It resumes in the same kernel call chain and re-checks data, writer count, and EOF.
+- A blocking write with no space joins `write_wait`, releases the mutex, and calls `schedule()`.
+  It preserves any partial byte count across sleeps and re-checks both capacity and reader count.
+- Non-blocking operations return `-EAGAIN` when they cannot make progress.
+- Reading returns EOF only after all writers are closed **and** buffered data has been drained.
+- Closing the last reader wakes blocked writers; they return `-EPIPE` (or a partial count if bytes
+  were already written). Closing the last writer wakes readers so they can observe EOF.
+
+The wait entry is owned by the active pipe read/write call and remains valid across `schedule()`;
+the wakeup path removes it from the queue but does not free it prematurely. This is the same
+resumable-kernel pattern described in [[Kernel Context Switching]].
 
 ## Filesystem Operations Summary
 

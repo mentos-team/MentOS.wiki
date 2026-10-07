@@ -366,8 +366,11 @@ void scheduler_enqueue_task(task_struct *task);
 // Dequeue a task
 void scheduler_dequeue_task(task_struct *task);
 
-// Run scheduler (called from timer/interrupt paths)
-void scheduler_run(pt_regs_t *f);
+// Reschedule at a syscall, IRQ, or exception trap boundary
+void scheduler_reschedule_from_trap(pt_regs_t *f);
+
+// Voluntarily block and resume the current kernel call chain
+void schedule(void);
 ```
 
 ### Scheduler Location
@@ -400,7 +403,7 @@ scheduler make a first pass that ignores them.
 
 ### Context Switch
 
-The scheduler is invoked from more places than the timer tick. `scheduler_run()` is called from:
+The scheduler is invoked from more places than the timer tick. `scheduler_reschedule_from_trap()` is called from:
 
 1. **Timer interrupt** — `kernel/src/hardware/timer.c`
 2. **The `int 0x80` handler** — `kernel/src/system/syscall.c`, at the end of every system call,
@@ -411,11 +414,11 @@ The scheduler is invoked from more places than the timer tick. `scheduler_run()`
 
 Saying "scheduling only happens on the timer tick" is therefore too strong.
 
-Context switch process:
+Trap-boundary context switch:
 
 ```c
-// Save current process state
-scheduler_store_context(f, current_task);
+// Save the interrupted userspace frame for the current runqueue task
+scheduler_store_context(f, runqueue.curr);
 
 // Pick next task
 next_task = scheduler_pick_next_task(&runqueue);
@@ -423,9 +426,13 @@ next_task = scheduler_pick_next_task(&runqueue);
 // Restore next task state
 scheduler_restore_context(next_task, f);
 
-// Update current task pointer
-current_task = next_task;
+// scheduler_restore_context() activates next_task and updates runqueue.curr
 ```
+
+Blocking kernel code does not call the trap-boundary function. It queues the current task and calls
+`schedule()`. `switch_to()` saves the task's private kernel ESP and later returns to the instruction
+after `schedule()`. This is a resumable kernel continuation; it is distinct from the user-to-kernel
+ring transition caused by `int 0x80`.
 
 ## Scheduler Configuration
 
@@ -536,7 +543,8 @@ the existing scaffolds use rather than creating a new source file:
    ```
 
 Your function only has to answer "which task next?". Context saving/restoring, page-directory
-switching and TSS updates are already handled by `scheduler_run()` and are policy-independent.
+switching, TSS updates, trap-boundary dispatch, and voluntary continuation switching are handled by
+the policy-independent scheduler mechanism. See [[Kernel Context Switching]].
 
 ## Hands-On Exercises
 

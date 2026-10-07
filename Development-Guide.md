@@ -266,7 +266,10 @@ make
 
 A scheduling policy in MentOS is **one function**, not a new module. All policies live in
 `kernel/src/process/scheduler_algorithm.c`, and everything else — context saving, page-directory
-switching, TSS updates — is policy-independent and already handled by `scheduler_run()`.
+switching, TSS updates — is policy-independent and already handled by `scheduler_reschedule_from_trap()`.
+Voluntary blocking uses the separate `schedule()` entry point and the same policy-independent
+context-switch mechanism; read [[Kernel Context Switching]] before
+changing wait queues or syscall blocking paths.
 
 1. Add a `__scheduler_custom()` function in
    `kernel/src/process/scheduler_algorithm.c`, guarded like the existing ones:

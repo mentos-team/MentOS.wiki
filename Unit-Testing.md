@@ -567,6 +567,25 @@ the files rather than trusting a number written here — any number on this page
 week after it is typed, and a stale count is worse than none, because it makes a suite look
 complete when a test has quietly stopped running.
 
+### Context-switch and blocking-I/O regressions
+
+The resumable kernel path has focused tests in the regular userspace suite. These are deliberately
+small and should remain enabled in CI:
+
+| Test | What it proves |
+|---|---|
+| `t_resumable_context` | A pipe reader, `waitpid()`, and `nanosleep()` resume at their kernel call sites |
+| `t_resumable_timer_irq` | Timer wakeups preserve later timer interrupts and pipe wakeups |
+| `t_resumable_timer_fanout` | One timer event can wake multiple blocked continuations safely |
+| `t_resumable_signals` | Signals interact correctly with blocked continuations |
+| `t_pipe_blocking` | Blocking reads/writes sleep without holding the pipe mutex across `schedule()` |
+| `t_pipe_eof_data` | Buffered data is drained before EOF and endpoint closure wakes the peer |
+| `t_fpu_context` | FPU state remains owned by the right task across switches |
+
+The kernel-side `test_switch` suite separately checks the NASM `switch_to()` round trip. These tests
+exercise different layers: a passing assembly test does not prove that wait-queue ownership or
+pipe wakeup conditions are correct.
+
 ### How the tests are launched
 
 There is no test runner inside the kernel for these. Instead:
